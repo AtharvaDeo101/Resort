@@ -1,0 +1,1 @@
+We're building a front desk app for Sagar Resort, meant to replace its paper registers and Excel. This first version is a working prototype with made-up data, for the owner and receptionist to try before you pay for the full system.
