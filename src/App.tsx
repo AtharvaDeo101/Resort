@@ -6,16 +6,22 @@ import {
   IdCard,
   LogIn,
   LogOut,
-  type LucideIcon,
+  Mail,
+  MapPin,
   Package,
+  Phone,
   Search as SearchIcon,
   SlidersHorizontal,
+  Smartphone,
+  type LucideIcon,
   Users,
 } from 'lucide-react'
 import { useEffect, useState, useSyncExternalStore, type ComponentType } from 'react'
 import SmoothTab from '@/components/kokonutui/smooth-tab.tsx'
+import logo from './assets/sagar-logo.png'
 import { getState, loadRole, save, saveRole, search, subscribe } from './data.ts'
 import { formatDate } from './dates.ts'
+import NotificationBell from './NotificationBell.tsx'
 import { can } from './rules.ts'
 import Calendar from './screens/Calendar.tsx'
 import CheckIn from './screens/CheckIn.tsx'
@@ -54,6 +60,7 @@ const icons: Record<ScreenName, LucideIcon> = {
   staff: IdCard,
   settings: SlidersHorizontal,
 }
+const footerLink = 'flex min-h-11 items-center gap-3 hover:underline focus-visible:outline-white md:min-h-9'
 const phoneBar: ScreenName[] = ['today', 'calendar', 'new-booking', 'rooms']
 
 const canOpen = (name: ScreenName, role: Role) => (name !== 'staff' && name !== 'settings') || can(role, name)
@@ -95,10 +102,13 @@ export default function App() {
           New booking's photo runs underneath it, so there it takes no space of its own */}
       <header className={`pointer-events-none top-0 z-30 p-2 *:pointer-events-auto md:p-3 print:hidden ${overPhoto ? 'fixed inset-x-0 [@media(height<30rem)]:absolute' : 'sticky [@media(height<30rem)]:relative'}`}>
         <div
-          className={`mx-auto max-w-7xl rounded-2xl text-white ring-1 ring-white/25 ${overPhoto ? 'bg-blue-900/80 shadow-2xl shadow-black/60 backdrop-blur-md' : 'bg-blue-900 shadow-lg shadow-blue-950/30'}`}
+          className={`mx-auto max-w-7xl rounded-2xl text-white ring-1 ring-white/25 ${overPhoto ? 'bg-primary-dark/80 shadow-2xl shadow-black/60 backdrop-blur-md' : 'bg-primary-dark shadow-lg shadow-primary-dark/30'}`}
         >
           <div className="relative mx-auto flex max-w-7xl items-center gap-2 px-3 py-3 md:gap-4 md:px-4">
-            <p className="min-w-0 flex-1 truncate text-xl font-bold">{data.settings.resortName}</p>
+            {/* Taller than the row, into its padding, so the bar keeps its height */}
+            <a href={link('today')} className="-my-1.5 mr-auto shrink-0 focus-visible:outline-white">
+              <img src={logo} alt={data.settings.resortName} width={538} height={408} className="h-14 w-auto" />
+            </a>
             <label className="flex items-center gap-2 text-sm md:order-last">
               <span className="sr-only md:not-sr-only">View as</span>
               <select
@@ -115,6 +125,7 @@ export default function App() {
               </select>
             </label>
             <Search key={hash} data={data} />
+            <NotificationBell data={data} role={role} />
           </div>
           <div className="mx-auto hidden max-w-7xl px-3 pb-3 md:block">
             <SmoothTab
@@ -132,7 +143,7 @@ export default function App() {
       </header>
 
       <div className="flex-1">
-        <main className="min-w-0 flex-1 pb-20 md:pb-0">
+        <main className="min-w-0 flex-1">
           {isMore ? (
             <Page title="More">
               <ul className="card divide-y divide-stone-200 py-0">
@@ -162,6 +173,65 @@ export default function App() {
         </main>
       </div>
 
+      {/* The extra space at the bottom on a phone clears the fixed menu */}
+      <footer className="mt-8 border-t-4 border-secondary bg-primary-dark pb-20 text-white md:pb-0 print:hidden">
+        <div className="mx-auto grid max-w-7xl gap-8 px-4 py-8 md:grid-cols-[1.2fr_1fr_1.3fr]">
+          <div>
+            <img src={logo} alt={data.settings.resortName} width={538} height={408} className="h-24 w-auto" />
+            <p className="mt-4 max-w-xs text-white/80">The ideal choice for stays and celebrations in Chhatrapati Sambhajinagar.</p>
+          </div>
+          <nav aria-labelledby="footer-pages">
+            <h2 id="footer-pages" className="mb-2 font-semibold text-secondary">
+              Explore pages
+            </h2>
+            <ul className="grid grid-cols-2 gap-x-6">
+              {allowed.map((name) => (
+                <li key={name}>
+                  <a href={link(name)} className={footerLink}>
+                    {screens[name].label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <address className="not-italic">
+            <h2 className="mb-2 font-semibold text-secondary">Visit us</h2>
+            <ul>
+              <li className="flex gap-3 py-1.5">
+                <MapPin aria-hidden className="mt-0.5 size-5 shrink-0 text-secondary" />
+                Plot No. C-3, MIDC Industrial Area, Chikalthana, Chhatrapati Sambhajinagar, Maharashtra 431210
+              </li>
+              <li>
+                <a href="tel:+919359361415" className={footerLink}>
+                  <Smartphone aria-hidden className="size-5 shrink-0 text-secondary" />
+                  +91 93593 61415
+                </a>
+              </li>
+              <li>
+                <a href="tel:+912402472372" className={footerLink}>
+                  <Phone aria-hidden className="size-5 shrink-0 text-secondary" />
+                  0240-2472372 / 73
+                </a>
+              </li>
+              <li>
+                <a href="mailto:ajmerahotels@gmail.com" className={footerLink}>
+                  <Mail aria-hidden className="size-5 shrink-0 text-secondary" />
+                  ajmerahotels@gmail.com
+                </a>
+              </li>
+            </ul>
+          </address>
+        </div>
+        <div className="border-t border-white/15">
+          <div className="mx-auto flex max-w-7xl flex-col gap-1 px-4 py-4 text-sm text-white/80 md:flex-row md:justify-between">
+            <p>
+              © {data.settings.demoDate.slice(0, 4)} {data.settings.resortName}, Chhatrapati Sambhajinagar
+            </p>
+            <p>Bookings and events are subject to availability and confirmation.</p>
+          </div>
+        </div>
+      </footer>
+
       <nav
         aria-label="Main"
         className="fixed inset-x-0 bottom-0 grid grid-cols-5 border-t border-stone-300 bg-white pb-[env(safe-area-inset-bottom)] md:hidden print:hidden"
@@ -173,7 +243,7 @@ export default function App() {
               key={name}
               href={name === 'more' ? '#/more' : link(name)}
               aria-current={active ? 'page' : undefined}
-              className="flex min-h-14 items-center justify-center border-t-2 border-transparent px-1 text-center text-xs leading-tight aria-[current=page]:border-blue-800 aria-[current=page]:font-semibold aria-[current=page]:text-blue-900"
+              className="flex min-h-14 items-center justify-center border-t-2 border-transparent px-1 text-center text-xs leading-tight aria-[current=page]:border-secondary aria-[current=page]:font-semibold aria-[current=page]:text-primary-dark"
             >
               {name === 'more' ? 'More' : screens[name].label}
             </a>
@@ -207,7 +277,7 @@ function Search({ data }: { data: Data }) {
       }}
     >
       {/* An icon until it has focus or text, then it slides open, across the whole bar on phones */}
-      <div className="absolute top-3 right-3 z-20 w-11 transition-[width] duration-300 ease-out focus-within:w-[calc(100%-1.5rem)] has-[input:not(:placeholder-shown)]:w-[calc(100%-1.5rem)] motion-reduce:transition-none md:top-0 md:right-0 md:focus-within:w-80 md:has-[input:not(:placeholder-shown)]:w-80">
+      <div className="absolute top-3 right-16 z-20 w-11 transition-[width] duration-300 ease-out focus-within:w-[calc(100%-4.75rem)] has-[input:not(:placeholder-shown)]:w-[calc(100%-4.75rem)] motion-reduce:transition-none md:top-0 md:right-0 md:focus-within:w-80 md:has-[input:not(:placeholder-shown)]:w-80">
         <SearchIcon aria-hidden className="pointer-events-none absolute top-3 left-3 size-5 text-stone-700" />
         <input
           type="search"

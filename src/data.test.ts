@@ -58,9 +58,9 @@ test('a failed save changes nothing and says so', async () => {
 })
 
 test('unreadable saved data falls back to the starting data', async () => {
-  store.set('sagar-demo-v1', '{broken')
+  store.set('sagar-demo-v2', '{broken')
   const app = await open()
-  assert.equal(app.getState().data.units.length, 24)
+  assert.equal(app.getState().data.units.length, 95)
   assert.match(app.getState().error, /could not be read/)
   store.clear()
 })
@@ -73,4 +73,21 @@ test('search finds guests by name or mobile, and bookings by number', async () =
   assert.deepEqual(search(data, 'sr-1001').bookings.map((b) => b.id), ['SR-1001'])
   assert.deepEqual(search(data, '1001').bookings.map((b) => b.id), ['SR-1001'])
   assert.deepEqual(search(data, 'a'), { guests: [], bookings: [] })
+})
+
+test('floor cleaner and room freshener leave saved data, but not one added by hand', async () => {
+  const { withoutRemovedStock, getState } = await open()
+  const data = getState().data
+  const item = (id: string, name: string) => ({ id, name, unitOfMeasure: 'cans', lowStockLevel: 1 })
+  const move = (id: string, itemId: string) => ({ id, itemId, date: '2026-12-23', quantity: 5, reason: 'Stock in' as const })
+  const old = {
+    ...data,
+    stockItems: [...data.stockItems, item('x1', 'Floor cleaner'), item('x2', 'Room freshener'), item('x3', 'Room freshener')],
+    stockMovements: [...data.stockMovements, move('x1-1', 'x1'), move('x2-1', 'x2'), move('m9', 'x3')],
+  }
+  const next = withoutRemovedStock(old)
+  assert.equal(next.stockItems.length, data.stockItems.length + 1)
+  assert.equal(next.stockItems.at(-1)!.id, 'x3')
+  assert.equal(next.stockMovements.length, data.stockMovements.length + 1)
+  assert.equal(next.bookings, data.bookings)
 })

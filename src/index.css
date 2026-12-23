@@ -1,12 +1,22 @@
 @import 'tailwindcss';
 
+@theme {
+  --color-primary: #0e5e5a;
+  --color-primary-dark: #083f3c;
+  --color-primary-100: #cfe3e1;
+  --color-primary-50: #eaf3f2;
+  /* Light, so text on it must be primary-dark. It is too pale to be a text colour itself. */
+  --color-secondary: #f3b33e;
+  --color-secondary-dark: #e09f27;
+}
+
 /* Shared look for every screen. Buttons and fields are 44px high for phones. */
 @layer components {
   .btn {
     @apply inline-flex min-h-11 items-center justify-center rounded-md border border-stone-300 bg-white px-4 font-medium text-stone-800 hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-primary {
-    @apply border-blue-800 bg-blue-800 text-white hover:bg-blue-900;
+    @apply border-secondary bg-secondary font-semibold text-primary-dark hover:bg-secondary-dark;
   }
   .field {
     @apply min-h-11 rounded-md border border-stone-400 bg-white px-3 text-base text-stone-900;
@@ -34,6 +44,6 @@
     }
   }
   :focus-visible {
-    @apply outline-2 outline-offset-2 outline-blue-700;
+    @apply outline-2 outline-offset-2 outline-primary;
   }
 }

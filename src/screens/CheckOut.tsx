@@ -1,5 +1,8 @@
 import { type FormEvent, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { leavingOn } from '../calendar.ts'
+import { formatDate } from '../dates.ts'
+import { GuestListPage } from '../filters.tsx'
 import {
   addCharge,
   addDays,
@@ -35,38 +38,39 @@ export default function CheckOut({ bookingId, ...props }: ScreenProps & { bookin
 
 function InHouse({ data, go }: ScreenProps) {
   const today = data.settings.demoDate
-  const staying = data.bookings
-    .filter((b) => b.status === 'Checked-in')
-    .toSorted((a, b) => a.checkOut.localeCompare(b.checkOut))
+  // No date means everyone in the house
+  const [date, setDate] = useState<string>()
+  const staying = data.bookings.filter((b) => b.status === 'Checked-in')
+  const list = (date ? leavingOn(data, date) : staying).toSorted((a, b) => a.checkOut.localeCompare(b.checkOut))
   return (
-    <Page title="Check-out">
-      <Card title="Guests in the house" aside={`${staying.length} units`}>
-        {staying.length === 0 && <p>No guests are checked in.</p>}
-        <ul className="divide-y divide-stone-200">
-          {staying.map((b) => {
-            const { balance } = billFor(data, b)
-            return (
-              <li key={b.id}>
-                <button
-                  type="button"
-                  onClick={() => go('check-out', b.id)}
-                  className="flex min-h-14 w-full items-center gap-3 py-2 text-left hover:bg-stone-50"
-                >
-                  <span className="w-10 font-semibold">{b.unitId}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium text-stone-900">{guestName(data, b.guestId)}</span>
-                    <span className="text-sm text-stone-600">
-                      {b.checkOut > today ? `Until ${shortDate(b.checkOut)}` : 'Leaving today'}
-                    </span>
-                  </span>
-                  <Balance amount={balance} />
-                </button>
-              </li>
-            )
-          })}
-        </ul>
-      </Card>
-    </Page>
+    <GuestListPage
+      title="Check-out"
+      heading={!date ? 'Guests in the house' : date === today ? 'Leaving today' : `Leaving on ${formatDate(date)}`}
+      count={`${list.length} ${list.length === 1 ? 'unit' : 'units'}`}
+      none={date ? 'No guest in the house leaves on this day.' : 'No guests are checked in.'}
+      list={list}
+      data={data}
+      date={date}
+      marked={staying.map((b) => (b.checkOut < today ? today : b.checkOut))}
+      onDate={setDate}
+      reset={date ? { label: 'Show all guests', run: () => setDate(undefined) } : undefined}
+      row={(b) => (
+        <button
+          type="button"
+          onClick={() => go('check-out', b.id)}
+          className="flex min-h-14 w-full items-center gap-3 py-2 text-left hover:bg-stone-50"
+        >
+          <span className="w-10 font-semibold">{b.unitId}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-medium text-stone-900">{guestName(data, b.guestId)}</span>
+            <span className="text-sm text-stone-600">
+              {b.checkOut > today ? `Until ${shortDate(b.checkOut)}` : 'Leaving today'}
+            </span>
+          </span>
+          <Balance amount={billFor(data, b).balance} />
+        </button>
+      )}
+    />
   )
 }
 

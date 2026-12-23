@@ -15,8 +15,8 @@ test('every booking appears under its guest exactly once', () => {
 
 test('a returning guest: past stays newest first, advances not counted as spent', () => {
   const h = guestHistory(data, 'g1')
-  assert.deepEqual(h.past.map((b) => b.unitId), ['C1', '101'])
-  assert.deepEqual(h.upcoming.map((b) => b.unitId), ['C2'])
+  assert.deepEqual(h.past.map((b) => b.unitId), ['E1', '101'])
+  assert.deepEqual(h.upcoming.map((b) => b.unitId), ['E2'])
   // 2 nights × ₹4,500 + 5%, and 2 nights × ₹9,200 + 18%
   assert.equal(h.spent, 945000 + 2171200)
   // One night's stay of ₹4,725 and a ₹2,000 cancellation charge

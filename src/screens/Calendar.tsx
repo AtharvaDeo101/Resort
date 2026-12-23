@@ -1,220 +1,231 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { formatDate } from '../dates.ts'
-import {
-  addDays,
-  billFor,
-  can,
-  cancelBooking,
-  changeStay,
-  findClash,
-  heldUntil,
-  money,
-  nightsBetween,
-  parseRupees,
-  type Result,
-  shortDate,
-} from '../rules.ts'
-import type { Booking, Data, ISODate, PaymentMode, ScreenProps } from '../types.ts'
-import { Page } from '../ui.tsx'
+import { type ReactNode, useState } from 'react'
+import { daysFrom, dayFacts, monthWeeks, type Placed, stack, weekStart } from '../calendar.ts'
+import { addMonths, formatDate, monthName } from '../dates.ts'
+import { addDays, billFor, findClash, guestName, heldUntil, money, nightsBetween, roomTypeOf, shortDate } from '../rules.ts'
+import type { Booking, Data, ISODate, RepairBlock, ScreenProps } from '../types.ts'
+import { Button, Card, Page } from '../ui.tsx'
+import { MiniMonth } from '../filters.tsx'
+import BookingDetails from './BookingDetails.tsx'
 
-const DAYS = 14
-const row = 'grid grid-cols-[6rem_repeat(28,minmax(0,1fr))]'
-const look: Partial<Record<Booking['status'], string>> = {
-  Confirmed: 'border-blue-700 bg-blue-100 text-blue-950',
-  'Checked-in': 'border-blue-800 bg-blue-800 text-white',
+const ROOM_DAYS = 14
+const MONTH_LANES = 4
+const views = ['Day', 'Week', 'Month', 'Rooms'] as const
+type View = (typeof views)[number]
+
+/** Cancelled and no-show bookings hold no unit, so they are not drawn. */
+const look = {
+  Confirmed: 'border-primary bg-primary-100 text-primary-dark',
+  'Checked-in': 'border-primary bg-primary text-white',
   'Checked-out': 'border-stone-400 border-dashed bg-white text-stone-600',
+  Repair: 'border-stone-400 bg-stone-300 text-stone-900',
 }
-const repairLook = 'border-stone-400 bg-stone-300 text-stone-900'
+type Kind = keyof typeof look
+const kinds = Object.keys(look) as Kind[]
+
+type Entry = { id: string; unitId: string; from: ISODate; to: ISODate; kind: Kind; label: string; title: string; booking?: Booking }
 
 const weekday = (date: ISODate) => formatDate(date).slice(0, 3)
-const guestOf = (data: Data, b: Booking) => data.guests.find((g) => g.id === b.guestId)
-/** Cancelled and no-show bookings hold no unit, so they are not drawn. */
-const drawn = (b: Booking) => b.status in look
+const toggle = <T,>(list: T[], item: T) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item])
+
+const bookingEntry = (data: Data, b: Booking): Entry => {
+  const label = guestName(data, b.guestId)
+  return {
+    id: b.id,
+    unitId: b.unitId,
+    from: b.checkIn,
+    to: heldUntil(data, b),
+    kind: b.status as Kind,
+    label,
+    title: `${label}, ${b.unitId}, ${b.id}, ${b.status}, ${shortDate(b.checkIn)} to ${shortDate(b.checkOut)}`,
+    booking: b,
+  }
+}
+const repairEntry = (r: RepairBlock): Entry => ({
+  id: r.id,
+  unitId: r.unitId,
+  from: r.from,
+  to: r.to,
+  kind: 'Repair',
+  label: `Repair: ${r.reason}`,
+  title: `${r.unitId}, repair: ${r.reason}, ${shortDate(r.from)} to ${shortDate(r.to)}`,
+})
 
 export default function Calendar({ data, role, params, go, save }: ScreenProps) {
   const today = data.settings.demoDate
   const linked = data.bookings.find((b) => b.id === params.booking)
-  // Counted from the demo date, so the calendar moves along each day.
-  const [offset, setOffset] = useState(linked ? nightsBetween(today, linked.checkIn) : 0)
-  const [picked, setPicked] = useState(0)
+  const [wide] = useState(() => matchMedia('(min-width: 64rem)').matches)
+  const [date, setDate] = useState(linked?.checkIn ?? today)
+  const [miniMonth, setMiniMonth] = useState(date.slice(0, 7))
+  const [view, setView] = useState<View>(wide ? 'Month' : 'Day')
+  const [hidden, setHidden] = useState<Kind[]>([])
+  const [hiddenTypes, setHiddenTypes] = useState<string[]>([])
   const [openId, setOpenId] = useState(linked?.id)
   const [notice, setNotice] = useState('')
 
-  const days = Array.from({ length: DAYS }, (_, i) => addDays(today, offset + i))
-  const open = data.bookings.find((b) => b.id === openId)
+  const goTo = (next: ISODate, nextView = view) => {
+    setDate(next)
+    setMiniMonth(next.slice(0, 7))
+    setView(nextView)
+  }
+  const step = (way: 1 | -1) =>
+    goTo(view === 'Month' ? `${addMonths(date.slice(0, 7), way)}-01` : addDays(date, way * (view === 'Day' ? 1 : 7)))
   const show = (id: string) => {
     setNotice('')
     setOpenId(id)
   }
-  const book = (unit: string, date: ISODate) => go('new-booking', { unit, date })
-  const canBook = (unitId: string, date: ISODate) =>
-    date >= today && !findClash(data, unitId, date, addDays(date, 1))
+
+  const units = data.units.filter((u) => !hiddenTypes.includes(u.roomTypeId))
+  const unitIds = new Set(units.map((u) => u.id))
+  // The counts follow the room types ticked, but not the statuses, so hiding a status never looks like an empty resort.
+  const bookings = data.bookings.filter((b) => b.status in look && unitIds.has(b.unitId))
+  const entries = [
+    ...bookings.map((b) => bookingEntry(data, b)),
+    ...data.repairBlocks.filter((r) => unitIds.has(r.unitId)).map(repairEntry),
+  ].filter((e) => !hidden.includes(e.kind))
+
+  const month = date.slice(0, 7)
+  const days = {
+    Day: [date],
+    Week: daysFrom(weekStart(date), 7),
+    Month: daysFrom(`${month}-01`, nightsBetween(`${month}-01`, `${addMonths(month, 1)}-01`)),
+    Rooms: daysFrom(date, ROOM_DAYS),
+  }[view]
+  const last = days.at(-1)!
+  const heading =
+    view === 'Month' ? monthName(month) : view === 'Day' ? formatDate(date) : `${shortDate(days[0])} – ${shortDate(last)} ${last.slice(0, 4)}`
+
+  const facts = days.map((d) => dayFacts(data, bookings, d))
+  const sum = (of: (f: (typeof facts)[number]) => number) => facts.reduce((n, f) => n + of(f), 0)
+  const nights = sum((f) => f.occupied)
+  const totals = [
+    ['Arrivals', sum((f) => f.arrivals.length)],
+    ['Departures', sum((f) => f.departures.length)],
+    ['Room nights booked', nights],
+    ['Occupancy', units.length ? `${Math.round((nights / (units.length * days.length)) * 100)}%` : '0%'],
+  ]
+
+  const shared = { data, entries, today, show, openDay: (d: ISODate) => goTo(d, 'Day'), book: (d: ISODate) => go('new-booking', { date: d }) }
+  const open = data.bookings.find((b) => b.id === openId)
 
   return (
-    <Page title="Calendar">
-      <div className="mb-3 flex items-center gap-2">
-        <button className="btn px-3" aria-label="Previous week" onClick={() => setOffset(offset - 7)}>
-          ‹
-        </button>
-        <button className="btn px-3" aria-label="Next week" onClick={() => setOffset(offset + 7)}>
-          ›
-        </button>
-        <input
-          type="date"
-          className="field min-w-0 flex-1 md:flex-none"
-          aria-label="Show from date"
-          value={days[0]}
-          onChange={(e) => {
-            if (!e.target.value) return
-            setOffset(nightsBetween(today, e.target.value))
-            setPicked(0)
-          }}
-        />
-        <button
-          className="btn px-3"
-          onClick={() => {
-            setOffset(0)
-            setPicked(0)
-          }}
-        >
-          Today
-        </button>
-      </div>
+    <Page title="Calendar" wide>
+      <div className="grid items-start gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
+        <aside className="space-y-3">
+          <Button look="primary" className="hidden w-full shadow-md lg:block" onClick={() => go('new-booking', { date: date > today ? date : today })}>
+            + New booking
+          </Button>
+          <details open={wide} className="card">
+            <summary className="cursor-pointer font-semibold text-primary">Month and filters</summary>
+            <MiniMonth month={miniMonth} setMonth={setMiniMonth} date={date} today={today} onPick={(d) => goTo(d)} />
+            <fieldset className="mt-4">
+              <legend className="text-sm font-semibold text-stone-900">Show</legend>
+              {kinds.map((kind) => (
+                <Tick key={kind} checked={!hidden.includes(kind)} onTick={() => setHidden(toggle(hidden, kind))}>
+                  <span className={`size-4 rounded-sm border ${look[kind]}`} /> {kind}
+                </Tick>
+              ))}
+            </fieldset>
+            <fieldset className="mt-4">
+              <legend className="text-sm font-semibold text-stone-900">Room types</legend>
+              {data.roomTypes.map((t) => (
+                <Tick key={t.id} checked={!hiddenTypes.includes(t.id)} onTick={() => setHiddenTypes(toggle(hiddenTypes, t.id))}>
+                  {t.name}
+                </Tick>
+              ))}
+            </fieldset>
+          </details>
+        </aside>
 
-      <p role="status" className={notice && 'mb-3 rounded-md bg-blue-50 px-3 py-2 text-blue-950'}>
-        {notice}
-      </p>
-
-      <ul className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-        {[...Object.entries(look), ['Repair', repairLook]].map(([name, colours]) => (
-          <li key={name} className="flex items-center gap-1.5">
-            <span className={`size-4 rounded-sm border ${colours}`} />
-            {name}
-          </li>
-        ))}
-      </ul>
-
-      {/* Computer: units down, days across. A bar runs from midday to midday, so a same-day turnover fits in one square. */}
-      <div className="card hidden max-h-[75dvh] overflow-auto p-0 md:block">
-        <div className="min-w-4xl">
-          <div className={`${row} sticky top-0 z-20 border-b border-stone-300 bg-white text-center text-sm`}>
-            <span className="sticky left-0 z-10 bg-white" />
-            {days.map((d) => (
-              <span
-                key={d}
-                className={`col-span-2 border-l border-stone-200 py-1 ${d === today ? 'bg-amber-100 font-semibold' : ''}`}
-              >
-                <span className="block text-xs">{weekday(d)}</span>
-                {shortDate(d)}
-              </span>
-            ))}
+        <div className="isolate min-w-0 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button className="btn px-4" onClick={() => goTo(today)}>
+              Today
+            </button>
+            <button className="btn rounded-full px-4" aria-label={`Previous ${view === 'Day' || view === 'Month' ? view.toLowerCase() : 'week'}`} onClick={() => step(-1)}>
+              ‹
+            </button>
+            <button className="btn rounded-full px-4" aria-label={`Next ${view === 'Day' || view === 'Month' ? view.toLowerCase() : 'week'}`} onClick={() => step(1)}>
+              ›
+            </button>
+            <h2 aria-live="polite" className="mr-auto text-xl font-semibold text-primary-dark">
+              {heading}
+            </h2>
+            <div role="group" aria-label="View" className="flex w-full rounded-lg border border-stone-300 bg-white p-0.5 sm:w-auto">
+              {views.map((v) => (
+                <button
+                  key={v}
+                  aria-pressed={v === view}
+                  className="min-h-11 flex-1 rounded-md px-3 font-medium hover:bg-stone-100 aria-pressed:bg-primary aria-pressed:text-white sm:px-4"
+                  onClick={() => setView(v)}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
           </div>
 
-          {data.units.map((u) => (
-            <div key={u.id} className={`${row} relative h-11 border-b border-stone-200`}>
-              <span className="sticky left-0 z-10 row-start-1 flex flex-col justify-center bg-white px-3 leading-tight">
-                <strong>{u.id}</strong>
-                <span className="text-xs text-stone-600">{data.roomTypes.find((t) => t.id === u.roomTypeId)?.name}</span>
-              </span>
-              {days.map((d, i) => {
-                const style = { gridColumn: `${2 + i * 2} / span 2` }
-                const base = `row-start-1 border-l border-stone-200 ${d === today ? 'bg-amber-50' : ''}`
-                return canBook(u.id, d) ? (
-                  <button
-                    key={d}
-                    // Out of the Tab order: 336 stops would bury the bookings, and New booking is in the menu.
-                    tabIndex={-1}
-                    aria-label={`Book ${u.id} from ${formatDate(d)}`}
-                    className={`${base} cursor-pointer text-blue-800 hover:bg-blue-50`}
-                    style={style}
-                    onClick={() => book(u.id, d)}
-                  />
-                ) : (
-                  <span key={d} className={base} style={style} />
-                )
-              })}
-              {data.repairBlocks
-                .filter((r) => r.unitId === u.id)
-                .map((r) => (
-                  <Bar key={r.id} start={days[0]} from={r.from} to={r.to} colours={repairLook} label={`Repair: ${r.reason}`} />
-                ))}
-              {data.bookings
-                .filter((b) => b.unitId === u.id && drawn(b))
-                .map((b) => (
-                  <Bar
-                    key={b.id}
-                    start={days[0]}
-                    from={b.checkIn}
-                    to={heldUntil(data, b)}
-                    colours={look[b.status]!}
-                    label={guestOf(data, b)?.name ?? b.id}
-                    detail={`${b.id}, ${b.status}, ${shortDate(b.checkIn)} to ${shortDate(b.checkOut)}`}
-                    onClick={() => show(b.id)}
-                  />
-                ))}
-            </div>
-          ))}
-        </div>
-      </div>
+          <p role="status" className={notice && 'rounded-md bg-primary-50 px-3 py-2 text-primary-dark'}>
+            {notice}
+          </p>
 
-      {/* Phone: one day as a list, with a strip of days to swipe */}
-      <div className="md:hidden">
-        <div className="mb-3 flex snap-x gap-2 overflow-x-auto pb-2">
-          {days.map((d, i) => (
-            <button
-              key={d}
-              aria-pressed={i === picked}
-              className="btn min-w-16 shrink-0 snap-start flex-col px-2 py-1 text-sm aria-pressed:border-blue-800 aria-pressed:bg-blue-800 aria-pressed:text-white"
-              onClick={() => setPicked(i)}
-            >
-              <span className="text-xs">{d === today ? 'Today' : weekday(d)}</span>
-              {shortDate(d)}
-            </button>
-          ))}
-        </div>
-        <h2 className="mb-2 font-semibold">{formatDate(days[picked])}</h2>
-        <ul className="card divide-y divide-stone-200 p-0">
-          {data.units.map((u) => {
-            const d = days[picked]
-            const stays = data.bookings
-              .filter((b) => b.unitId === u.id && drawn(b) && b.checkIn <= d && heldUntil(data, b) >= d)
-              .sort((a, b) => a.checkIn.localeCompare(b.checkIn))
-            const repair = data.repairBlocks.find((r) => r.unitId === u.id && r.from <= d && r.to > d)
-            return (
-              <li key={u.id} className="flex gap-3 p-2">
-                <strong className="w-10 shrink-0 pt-2.5 pl-1">{u.id}</strong>
-                <div className="grid min-w-0 flex-1 gap-1">
-                  {stays.map((b) => (
-                    <button
-                      key={b.id}
-                      className={`min-h-11 rounded-md border px-3 py-1 text-left leading-tight ${look[b.status]}`}
-                      onClick={() => show(b.id)}
-                    >
-                      <span className="block truncate font-medium">{guestOf(data, b)?.name}</span>
-                      <span className="text-sm">
-                        {b.status}
-                        {b.checkOut === d ? ' · leaves this day' : b.checkIn === d ? ' · arrives this day' : ''}
+          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-stone-200 bg-stone-200 sm:grid-cols-4">
+            {totals.map(([name, value]) => (
+              <div key={name} className="bg-white px-4 py-2">
+                <dt className="text-sm text-stone-600">{name}</dt>
+                <dd className="text-xl font-semibold text-stone-900 tabular-nums">{value}</dd>
+              </div>
+            ))}
+          </dl>
+
+          {view === 'Month' && (
+            <div className="overflow-hidden rounded-lg border border-stone-200 bg-white">
+              <div className="grid grid-cols-7 border-b border-stone-200 text-center text-xs font-medium text-stone-600 uppercase">
+                {daysFrom(weekStart(date), 7).map((d) => (
+                  <span key={d} className="py-2">
+                    {weekday(d)}
+                  </span>
+                ))}
+              </div>
+              {monthWeeks(month).map((start) => (
+                <Week key={start} {...shared} start={start} month={month} lanes={MONTH_LANES} />
+              ))}
+            </div>
+          )}
+
+          {view === 'Week' && (
+            <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
+              <div className="min-w-2xl">
+                <div className="grid grid-cols-7 border-b border-stone-200 text-center">
+                  {days.map((d, i) => (
+                    <button key={d} aria-label={`Open ${formatDate(d)}`} className="border-l border-stone-200 py-2 first:border-l-0 hover:bg-stone-50" onClick={() => goTo(d, 'Day')}>
+                      <span className="block text-xs font-medium text-stone-600 uppercase">{weekday(d)}</span>
+                      <span className={`mx-auto my-1 grid size-10 place-items-center rounded-full text-xl ${d === today ? 'bg-primary font-semibold text-white' : ''}`}>
+                        {Number(d.slice(8))}
+                      </span>
+                      <span className="block text-xs text-stone-600">
+                        {facts[i].arrivals.length} in · {facts[i].departures.length} out
+                      </span>
+                      <span className="block text-xs text-stone-600">
+                        {facts[i].occupied} of {units.length} booked
                       </span>
                     </button>
                   ))}
-                  {repair && <p className={`flex min-h-11 items-center rounded-md border px-3 ${repairLook}`}>Repair: {repair.reason}</p>}
-                  {canBook(u.id, d) && (
-                    <button
-                      className="min-h-11 rounded-md px-3 text-left text-blue-900 hover:bg-blue-50"
-                      onClick={() => book(u.id, d)}
-                    >
-                      Free: book
-                    </button>
-                  )}
                 </div>
-              </li>
-            )
-          })}
-        </ul>
+                <Week {...shared} start={days[0]} />
+              </div>
+            </div>
+          )}
+
+          {view === 'Day' && <Day {...shared} date={date} hidden={hidden} bookings={bookings} hiddenTypes={hiddenTypes} />}
+
+          {view === 'Rooms' && (
+            <Rooms key={date} data={data} entries={entries} units={units} days={days} today={today} show={show} book={(unit, d) => go('new-booking', { unit, date: d })} />
+          )}
+        </div>
       </div>
 
       {open && (
-        <Details
+        <BookingDetails
           key={open.id}
           booking={open}
           data={data}
@@ -234,248 +245,288 @@ export default function Calendar({ data, role, params, go, save }: ScreenProps) 
   )
 }
 
-function Bar(props: {
-  start: ISODate
-  from: ISODate
-  to: ISODate
-  colours: string
-  label: string
-  detail?: string
-  onClick?: () => void
-}) {
-  // Two columns per day; +1 puts both ends at midday.
-  const from = nightsBetween(props.start, props.from) * 2 + 1
-  const to = nightsBetween(props.start, props.to) * 2 + 1
-  if (to <= 0 || from >= DAYS * 2) return null
-  const text = props.detail ? `${props.label}, ${props.detail}` : props.label
-  const shared = {
-    title: text,
-    style: { gridColumn: `${2 + Math.max(from, 0)} / ${2 + Math.min(to, DAYS * 2)}` },
-    className: `z-[1] row-start-1 mx-px my-1 truncate rounded border px-1.5 text-left text-sm ${props.colours}`,
-  }
-  return props.onClick ? (
-    <button {...shared} aria-label={text} onClick={props.onClick}>
-      {props.label}
-    </button>
-  ) : (
-    <span {...shared} className={`${shared.className} flex items-center`}>
-      <span className="truncate">{props.label}</span>
-    </span>
+function Tick(props: { checked: boolean; onTick: () => void; children: ReactNode }) {
+  return (
+    <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm lg:min-h-8">
+      <input type="checkbox" className="size-4 accent-primary" checked={props.checked} onChange={props.onTick} />
+      {props.children}
+    </label>
   )
 }
 
-function Details({
-  booking: b,
-  data,
-  role,
-  go,
-  save,
-  onClose,
-}: Pick<ScreenProps, 'data' | 'role' | 'go'> & {
-  booking: Booking
-  /** Returns why it was refused, or '' once saved. */
-  save: (result: Result, done: string) => string
-  onClose: () => void
-}) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal()
-  }, [])
+type Shared = {
+  data: Data
+  entries: Entry[]
+  today: ISODate
+  show: (id: string) => void
+  openDay: (d: ISODate) => void
+  book: (d: ISODate) => void
+}
 
-  const [next, setNext] = useState({ unitId: b.unitId, checkIn: b.checkIn, checkOut: b.checkOut })
-  const [ending, setEnding] = useState<'Cancelled' | 'No-show'>()
-  const [refund, setRefund] = useState('')
-  const [mode, setMode] = useState<PaymentMode>('UPI')
-  const [problem, setProblem] = useState('')
-
-  const guest = guestOf(data, b)
-  const typeOf = (unitId: string) =>
-    data.roomTypes.find((t) => t.id === data.units.find((u) => u.id === unitId)?.roomTypeId)
-  const bill = billFor(data, b)
-  const held = bill.received - bill.refunded
-  const today = data.settings.demoDate
-  const nights = nightsBetween(b.checkIn, b.checkOut)
-  const changed = next.unitId !== b.unitId || next.checkIn !== b.checkIn || next.checkOut !== b.checkOut
-  const amount = held > 0 ? parseRupees(refund) : 0
-  const stillHere = b.status === 'Checked-in' && next.checkIn < today ? today : next.checkIn
-
-  const submitChange = (e: FormEvent) => {
-    e.preventDefault()
-    setProblem(
-      save(
-        changeStay(data, b.id, next),
-        `${b.id} saved: ${next.unitId}, ${shortDate(next.checkIn)} to ${shortDate(next.checkOut)}.`,
-      ),
-    )
-  }
-  const submitEnd = (e: FormEvent) => {
-    e.preventDefault()
-    if (!ending) return
-    if (amount === null) return setProblem('Enter the refund in rupees, or 0 for none')
-    const refundNote = amount > 0 ? ` Refund of ${money(amount)} ${can(role, 'approve refunds') ? 'approved' : 'sent to the owner for approval'}.` : ''
-    setProblem(
-      save(cancelBooking(data, b.id, ending, { amount, mode, reference: '' }, role), `${b.id} marked ${ending.toLowerCase()}.${refundNote}`),
-    )
-  }
-
+/** One week of bars. In the month view it has day numbers and a limit on lanes; in the week view it shows everything. */
+function Week({ entries, today, show, openDay, book, start, month, lanes }: Shared & { start: ISODate; month?: string; lanes?: number }) {
+  const placed = stack(entries, start, 7)
+  const rows = lanes ?? Math.max(12, ...placed.map((p) => p.lane + 2))
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby="booking-title"
-      className="m-auto max-h-[90dvh] w-[calc(100%-1rem)] max-w-lg overflow-y-auto rounded-lg p-4 text-stone-900 backdrop:bg-black/50"
-      onClose={onClose}
+    <div
+      className="grid grid-cols-[repeat(14,minmax(0,1fr))] border-b border-stone-200 last:border-b-0"
+      style={{ gridTemplateRows: `${month ? '2rem' : '0.5rem'} repeat(${rows}, 1.75rem) ${month ? '1.75rem' : '0.5rem'}` }}
     >
-      <div className="flex items-start gap-3">
-        <div className="mr-auto min-w-0">
-          <h2 id="booking-title" className="text-xl font-semibold">
-            {guest?.name}
-          </h2>
-          <p className="text-stone-600">
-            {b.id} · {b.status}
-          </p>
+      {daysFrom(start, 7).map((d, i) => {
+        const column = `${i * 2 + 1} / span 2`
+        const more = placed.filter((p) => p.lane >= rows && p.left < i * 2 + 2 && p.right > i * 2).length
+        const cell = `border-l border-stone-200 ${i === 0 ? 'border-l-0' : ''} ${month && !d.startsWith(month) ? 'bg-stone-50' : ''}`
+        const style = { gridColumn: column, gridRow: '1 / -1' }
+        return (
+          <div key={d} className="contents">
+            {d >= today ? (
+              // Out of the Tab order: New booking is a button of its own, and these would bury the bookings.
+              <button tabIndex={-1} aria-label={`New booking from ${formatDate(d)}`} className={`${cell} hover:bg-primary-50`} style={style} onClick={() => book(d)} />
+            ) : (
+              <span className={cell} style={style} />
+            )}
+            {month && (
+              <button
+                aria-label={`Open ${formatDate(d)}`}
+                className={`z-[1] m-auto h-7 min-w-7 rounded-full px-1 text-sm tabular-nums ${
+                  d === today ? 'bg-primary font-semibold text-white' : `hover:bg-stone-200 ${d.startsWith(month) ? '' : 'text-stone-500'}`
+                }`}
+                style={{ gridColumn: column, gridRow: 1 }}
+                onClick={() => openDay(d)}
+              >
+                {d.endsWith('-01') ? shortDate(d) : Number(d.slice(8))}
+              </button>
+            )}
+            {more > 0 && (
+              <button
+                className="z-[1] mx-0.5 truncate rounded px-1 text-left text-xs font-medium text-primary-dark hover:bg-stone-200"
+                style={{ gridColumn: column, gridRow: rows + 2 }}
+                onClick={() => openDay(d)}
+              >
+                +{more} more
+              </button>
+            )}
+          </div>
+        )
+      })}
+      {placed
+        .filter((p) => p.lane < rows)
+        .map((p) => (
+          <Bar key={p.item.id} placed={p} row={p.lane + 2} offset={1} label={`${p.item.unitId} ${p.item.label}`} show={show} />
+        ))}
+    </div>
+  )
+}
+
+function Bar(props: { placed: Placed<Entry>; row: number; offset: number; label: string; show: (id: string) => void }) {
+  const { item, left, right, starts, ends } = props.placed
+  const shared = {
+    title: item.title,
+    style: { gridColumn: `${left + props.offset} / ${right + props.offset}`, gridRow: props.row },
+    className: `z-[1] my-0.5 content-center truncate border px-1.5 text-left text-sm leading-tight ${look[item.kind]} ${starts ? 'ml-px rounded-l' : 'border-l-0'} ${ends ? 'mr-px rounded-r' : 'border-r-0'}`,
+  }
+  return item.booking ? (
+    <button {...shared} aria-label={item.title} onClick={() => props.show(item.id)}>
+      {props.label}
+    </button>
+  ) : (
+    <span {...shared}>{props.label}</span>
+  )
+}
+
+function Day(props: Shared & { date: ISODate; bookings: Booking[]; hidden: Kind[]; hiddenTypes: string[] }) {
+  const { data, entries, today, show, book, date, hidden, hiddenTypes } = props
+  const facts = dayFacts(
+    data,
+    props.bookings.filter((b) => !hidden.includes(b.status as Kind)),
+    date,
+  )
+  const repairs = entries.filter((e) => e.kind === 'Repair' && e.from <= date && e.to > date)
+  const lists: [string, Booking[], string][] = [
+    ['Arrivals', facts.arrivals, 'No one arrives this day.'],
+    ['Departures', facts.departures, 'No one leaves this day.'],
+    ['Staying over', facts.staying, 'No one is staying over.'],
+  ]
+  return (
+    <div className="grid items-start gap-3 md:grid-cols-2">
+      {lists.map(([title, list, none]) => (
+        <Card key={title} title={title} aside={list.length}>
+          {list.length === 0 && <p className="text-sm text-stone-600">{none}</p>}
+          <ul className="space-y-1.5">
+            {list.map((b) => {
+              const { balance } = billFor(data, b)
+              const people = b.adults + b.children
+              return (
+                <li key={b.id}>
+                  <button className={`flex min-h-11 w-full items-center gap-3 rounded-md border px-3 py-1.5 text-left leading-tight ${look[b.status as Kind]}`} onClick={() => show(b.id)}>
+                    <strong className="w-9 shrink-0">{b.unitId}</strong>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">{guestName(data, b.guestId)}</span>
+                      <span className="block text-sm">
+                        {roomTypeOf(data, b.unitId).name} · {people} {people === 1 ? 'guest' : 'guests'} · {shortDate(b.checkIn)} to {shortDate(b.checkOut)}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right text-sm">
+                      <span className="block">{b.status}</span>
+                      {balance > 0 && <span className="block font-semibold">{money(balance)} due</span>}
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </Card>
+      ))}
+      <Card title="Free rooms this night">
+        <ul className="divide-y divide-stone-200">
+          {data.roomTypes
+            .filter((t) => !hiddenTypes.includes(t.id))
+            .map((t) => {
+              const all = data.units.filter((u) => u.roomTypeId === t.id)
+              const free = all.filter((u) => !findClash(data, u.id, date, addDays(date, 1))).length
+              return (
+                <li key={t.id} className="flex justify-between py-2">
+                  <span>{t.name}</span>
+                  <span className="font-semibold tabular-nums">
+                    {free} of {all.length}
+                  </span>
+                </li>
+              )
+            })}
+        </ul>
+        {date >= today && (
+          <Button className="mt-3 w-full" onClick={() => book(date)}>
+            Book from this day
+          </Button>
+        )}
+        {repairs.length > 0 && (
+          <>
+            <h3 className="mt-4 mb-1 text-sm font-semibold text-stone-900">Under repair</h3>
+            <ul className="space-y-1.5">
+              {repairs.map((r) => (
+                <li key={r.id} className={`rounded-md border px-3 py-2 text-sm ${look.Repair}`}>
+                  <strong>{r.unitId}</strong> {r.label.replace('Repair: ', '')}, ready {shortDate(r.to)}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </Card>
+    </div>
+  )
+}
+
+const row = 'grid grid-cols-[6rem_repeat(28,minmax(0,1fr))]'
+
+/** Every room down the side, two weeks across. On a phone, one day as a list. */
+function Rooms(props: {
+  data: Data
+  entries: Entry[]
+  units: Data['units']
+  days: ISODate[]
+  today: ISODate
+  show: (id: string) => void
+  book: (unit: string, date: ISODate) => void
+}) {
+  const { data, entries, units, days, today, show, book } = props
+  const [picked, setPicked] = useState(days[0])
+  const canBook = (unitId: string, d: ISODate) => d >= today && !findClash(data, unitId, d, addDays(d, 1))
+  return (
+    <>
+      <div className="card hidden max-h-[75dvh] overflow-auto p-0 md:block">
+        <div className="min-w-4xl">
+          <div className={`${row} sticky top-0 z-20 border-b border-stone-300 bg-white text-center text-sm`}>
+            <span className="sticky left-0 z-10 bg-white" />
+            {days.map((d) => (
+              <span key={d} className={`col-span-2 border-l border-stone-200 py-1 ${d === today ? 'bg-amber-100 font-semibold' : ''}`}>
+                <span className="block text-xs">{weekday(d)}</span>
+                {shortDate(d)}
+              </span>
+            ))}
+          </div>
+          {units.map((u) => (
+            <div key={u.id} className={`${row} relative h-11 border-b border-stone-200`}>
+              <span className="sticky left-0 z-10 row-start-1 flex flex-col justify-center bg-white px-3 leading-tight">
+                <strong>{u.id}</strong>
+                <span className="text-xs text-stone-600">{roomTypeOf(data, u.id).name}</span>
+              </span>
+              {days.map((d, i) => {
+                const style = { gridColumn: `${2 + i * 2} / span 2` }
+                const base = `row-start-1 border-l border-stone-200 ${d === today ? 'bg-amber-50' : ''}`
+                return canBook(u.id, d) ? (
+                  <button
+                    key={d}
+                    // Out of the Tab order: over a thousand stops would bury the bookings, and New booking is in the menu.
+                    tabIndex={-1}
+                    aria-label={`Book ${u.id} from ${formatDate(d)}`}
+                    className={`${base} cursor-pointer hover:bg-primary-50`}
+                    style={style}
+                    onClick={() => book(u.id, d)}
+                  />
+                ) : (
+                  <span key={d} className={base} style={style} />
+                )
+              })}
+              {stack(
+                entries.filter((e) => e.unitId === u.id),
+                days[0],
+                days.length,
+              ).map((p) => (
+                <Bar key={p.item.id} placed={p} row={1} offset={2} label={p.item.label} show={show} />
+              ))}
+            </div>
+          ))}
         </div>
-        <button className="btn px-3" onClick={() => dialog.current?.close()}>
-          Close
-        </button>
       </div>
 
-      <dl className="my-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-        {[
-          ['Mobile', guest?.mobile],
-          ['Unit', `${b.unitId}, ${typeOf(b.unitId)?.name}`],
-          ['Stay', `${shortDate(b.checkIn)} to ${shortDate(b.checkOut)}, ${nights} night${nights === 1 ? '' : 's'}`],
-          ['Guests', `${b.adults} adult${b.adults === 1 ? '' : 's'}${b.children ? `, ${b.children} child${b.children === 1 ? '' : 'ren'}` : ''}`],
-          ['Plan', `${b.mealPlan}, ${money(b.pricePerNight)} a night before GST`],
-          ['Paid', money(held)],
-          [bill.balance < 0 ? 'To return' : 'Balance', money(Math.abs(bill.balance))],
-          ['Source', b.source],
-        ].map(([name, value]) => (
-          <div key={name} className="contents">
-            <dt className="text-stone-600">{name}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
-
-      {b.status === 'Confirmed' && b.checkIn <= today && (
-        <button className="btn btn-primary mb-4 w-full" onClick={() => go('check-in', { booking: b.id })}>
-          Go to check-in
-        </button>
-      )}
-      {b.status === 'Checked-in' && (
-        <button className="btn btn-primary mb-4 w-full" onClick={() => go('check-out', { booking: b.id })}>
-          Go to check-out
-        </button>
-      )}
-
-      {problem && (
-        <p role="alert" className="mb-4 rounded-md bg-red-50 px-3 py-2 text-red-900">
-          {problem}
-        </p>
-      )}
-
-      {(b.status === 'Confirmed' || b.status === 'Checked-in') && !ending && (
-        <form onSubmit={submitChange} className="grid grid-cols-2 gap-3 border-t border-stone-200 pt-4">
-          <label className="grid min-w-0 gap-1 text-sm">
-            Check-in
-            <input
-              type="date"
-              required
-              className="field w-full min-w-0 disabled:bg-stone-100"
-              disabled={b.status === 'Checked-in'}
-              value={next.checkIn}
-              onChange={(e) => setNext({ ...next, checkIn: e.target.value })}
-            />
-          </label>
-          <label className="grid min-w-0 gap-1 text-sm">
-            Check-out
-            <input
-              type="date"
-              required
-              className="field w-full min-w-0"
-              value={next.checkOut}
-              onChange={(e) => setNext({ ...next, checkOut: e.target.value })}
-            />
-          </label>
-          <label className="col-span-2 grid gap-1 text-sm">
-            Unit
-            <select className="field" value={next.unitId} onChange={(e) => setNext({ ...next, unitId: e.target.value })}>
-              {data.units.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.id}, {typeOf(u.id)?.name}
-                  {findClash(data, u.id, stillHere, next.checkOut, b.id) ? ' (not free)' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          {typeOf(next.unitId) !== typeOf(b.unitId) && (
-            <p className="col-span-2 text-sm">The agreed price stays at {money(b.pricePerNight)} a night.</p>
-          )}
-          <button className="btn btn-primary col-span-2" disabled={!changed}>
-            Save changes
-          </button>
-        </form>
-      )}
-
-      {b.status === 'Confirmed' && !ending && (
-        <div className="mt-3 flex gap-3">
-          <button className="btn flex-1" onClick={() => (setProblem(''), setEnding('Cancelled'))}>
-            Cancel booking
-          </button>
-          {b.checkIn <= today && (
-            <button className="btn flex-1" onClick={() => (setProblem(''), setEnding('No-show'))}>
-              Mark no-show
+      <div className="md:hidden">
+        <div className="mb-3 flex snap-x gap-2 overflow-x-auto pb-2">
+          {days.map((d) => (
+            <button
+              key={d}
+              aria-pressed={d === picked}
+              className="btn min-w-16 shrink-0 snap-start flex-col px-2 py-1 text-sm aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-white"
+              onClick={() => setPicked(d)}
+            >
+              <span className="text-xs">{d === today ? 'Today' : weekday(d)}</span>
+              {shortDate(d)}
             </button>
-          )}
+          ))}
         </div>
-      )}
-
-      {ending && (
-        <form onSubmit={submitEnd} className="grid gap-3 border-t border-stone-200 pt-4">
-          <h3 className="font-semibold">{ending === 'Cancelled' ? 'Cancel this booking?' : 'Mark as no-show?'}</h3>
-          {held > 0 && (
-            <>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="grid min-w-0 gap-1 text-sm">
-                  Refund (₹)
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    required
-                    min={0}
-                    max={held / 100}
-                    step="0.01"
-                    className="field w-full min-w-0"
-                    value={refund}
-                    onChange={(e) => setRefund(e.target.value)}
-                  />
-                </label>
-                <label className="grid min-w-0 gap-1 text-sm">
-                  Refund by
-                  <select className="field" value={mode} onChange={(e) => setMode(e.target.value as PaymentMode)}>
-                    {(['UPI', 'Cash', 'Card', 'Bank'] satisfies PaymentMode[]).map((m) => (
-                      <option key={m}>{m}</option>
-                    ))}
-                  </select>
-                </label>
+        <h3 className="mb-2 font-semibold">{formatDate(picked)}</h3>
+        <ul className="card divide-y divide-stone-200 p-0">
+          {units.map((u) => (
+            <li key={u.id} className="flex gap-3 p-2">
+              <strong className="w-10 shrink-0 pt-2.5 pl-1">{u.id}</strong>
+              <div className="grid min-w-0 flex-1 gap-1">
+                {entries
+                  .filter((e) => e.unitId === u.id && e.from <= picked && (e.booking ? e.to >= picked : e.to > picked))
+                  .toSorted((a, b) => a.from.localeCompare(b.from))
+                  .map((e) =>
+                    e.booking ? (
+                      <button key={e.id} className={`min-h-11 rounded-md border px-3 py-1 text-left leading-tight ${look[e.kind]}`} onClick={() => show(e.id)}>
+                        <span className="block truncate font-medium">{e.label}</span>
+                        <span className="text-sm">
+                          {e.kind}
+                          {e.booking.checkOut === picked ? ' · leaves this day' : e.from === picked ? ' · arrives this day' : ''}
+                        </span>
+                      </button>
+                    ) : (
+                      <p key={e.id} className={`flex min-h-11 items-center rounded-md border px-3 ${look.Repair}`}>
+                        {e.label}
+                      </p>
+                    ),
+                  )}
+                {canBook(u.id, picked) && (
+                  <button className="min-h-11 rounded-md px-3 text-left text-primary-dark hover:bg-primary-50" onClick={() => book(u.id, picked)}>
+                    Free: book
+                  </button>
+                )}
               </div>
-              <p className="text-sm">
-                {money(held)} paid.
-                {amount !== null && amount <= held && ` ${money(held - amount)} will be kept as a cancellation charge.`}
-                {!can(role, 'approve refunds') && ' The owner must approve any refund.'}
-              </p>
-            </>
-          )}
-          <div className="flex gap-3">
-            <button type="button" className="btn flex-1" onClick={() => (setProblem(''), setEnding(undefined))}>
-              Go back
-            </button>
-            <button className="btn flex-1 border-red-800 bg-red-800 text-white hover:bg-red-900">
-              {ending === 'Cancelled' ? 'Cancel booking' : 'Mark no-show'}
-            </button>
-          </div>
-        </form>
-      )}
-    </dialog>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </>
   )
 }

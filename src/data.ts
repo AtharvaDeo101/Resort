@@ -4,7 +4,7 @@ import type { Data, Role } from './types.ts'
 
 // The only file that touches browser storage.
 // Change the version when the record types change, so old saved data is not loaded into new screens.
-const KEY = 'sagar-demo-v1'
+const KEY = 'sagar-demo-v2'
 const ROLE_KEY = 'sagar-demo-role'
 
 type State = { data: Data; error: string }
@@ -19,9 +19,22 @@ function load(): State {
     const data: Data = JSON.parse(saved)
     // Saved on an earlier day: move on to today. Never back, or saved records could sit in the future.
     if (data.settings.demoDate < deviceToday()) data.settings.demoDate = deviceToday()
-    return { data, error: '' }
+    return { data: withoutRemovedStock(data), error: '' }
   } catch {
     return { data: sampleData(deviceToday()), error: 'Saved data could not be read. Showing the starting data.' }
+  }
+}
+
+/** These two left the starting list. Only starting items have a '<id>-1' movement, so one added by hand is kept. */
+export function withoutRemovedStock(data: Data): Data {
+  const gone = data.stockItems
+    .filter((s) => ['Floor cleaner', 'Room freshener'].includes(s.name) && data.stockMovements.some((m) => m.id === `${s.id}-1`))
+    .map((s) => s.id)
+  if (!gone.length) return data
+  return {
+    ...data,
+    stockItems: data.stockItems.filter((s) => !gone.includes(s.id)),
+    stockMovements: data.stockMovements.filter((m) => !gone.includes(m.itemId)),
   }
 }
 

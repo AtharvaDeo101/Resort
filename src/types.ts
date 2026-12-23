@@ -10,6 +10,7 @@ export type Percent = number
 export type RoomType = {
   id: string
   name: string
+  beds: string
   roomOnlyPrice: Paise
   withBreakfastPrice: Paise
   maxGuests: number
@@ -70,7 +71,8 @@ export type Payment = {
   reference: string
 } & ({ kind: 'Received' } | { kind: 'Refunded'; approval: 'Requested' | 'Approved' | 'Rejected' })
 
-export type StockItem = { id: string; name: string; unitOfMeasure: string; lowStockLevel: number }
+/** `photo` is a small picture as a data URL, for items added in the app. */
+export type StockItem = { id: string; name: string; unitOfMeasure: string; lowStockLevel: number; photo?: string }
 
 /** `quantity` is positive for stock in, negative for used or damaged. */
 export type StockMovement = {

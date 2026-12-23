@@ -20,6 +20,7 @@ import type {
   RoomType,
   Settings,
   Staff,
+  StockItem,
   StockMovement,
   Unit,
 } from './types.ts'
@@ -606,6 +607,22 @@ export function recordStock(
     reason,
   }
   return done({ ...data, stockMovements: [...data.stockMovements, movement] })
+}
+
+/** A new item, with what is on the shelf now as its first stock in. */
+export function addStockItem(data: Data, item: Omit<StockItem, 'id'>, quantity: number, role: Role): Result {
+  if (!can(role, 'manage stock')) return ownerOnly('add stock items')
+  const name = item.name.trim()
+  const unitOfMeasure = item.unitOfMeasure.trim()
+  if (!name) return refuse('Enter the item name')
+  if (data.stockItems.some((s) => s.name.toLowerCase() === name.toLowerCase())) return refuse(`${name} is already in the list`)
+  if (!unitOfMeasure) return refuse('Enter how it is counted, such as pieces or kg')
+  if (!Number.isSafeInteger(quantity) || quantity < 0) return refuse('Enter the quantity in stock as a whole number, 0 or more')
+  if (!Number.isSafeInteger(item.lowStockLevel) || item.lowStockLevel < 0)
+    return refuse('Enter the low stock level as a whole number, 0 or more')
+  const id = newId('s', data.stockItems)
+  const next = { ...data, stockItems: [...data.stockItems, { ...item, id, name, unitOfMeasure }] }
+  return quantity ? recordStock(next, id, quantity, 'Stock in', role) : done(next)
 }
 
 // ---------- Staff ----------

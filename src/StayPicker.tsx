@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react'
-import { formatDate } from './dates.ts'
+import { addMonths, formatDate, monthName } from './dates.ts'
 import { addDays, nightsBetween, shortDate } from './rules.ts'
 import type { ISODate } from './types.ts'
 import { Button } from './ui.tsx'
@@ -16,12 +16,6 @@ const icon = (path: ReactNode) => (
     {path}
   </svg>
 )
-
-const addMonths = (month: string, n: number) => {
-  const d = new Date(`${month}-01T00:00:00Z`)
-  d.setUTCMonth(d.getUTCMonth() + n)
-  return d.toISOString().slice(0, 7)
-}
 
 type DateRangeProps = {
   today: ISODate
@@ -84,7 +78,7 @@ export function DateRange({ today, checkIn, checkOut, onChange }: DateRangeProps
                   ‹
                 </MonthButton>
                 <h3 className="font-semibold">
-                  {new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })}
+                  {monthName(m)}
                 </h3>
                 {/* On a phone only the first month shows, so it needs the next button too */}
                 <MonthButton
@@ -117,10 +111,10 @@ export function DateRange({ today, checkIn, checkOut, onChange }: DateRangeProps
                       style={n === 0 ? { gridColumnStart: new Date(day).getUTCDay() + 1 } : undefined}
                       className={`h-11 min-w-10 tabular-nums disabled:text-stone-400 md:w-12 ${
                         edge
-                          ? 'rounded-md bg-blue-800 font-semibold text-white'
+                          ? 'rounded-md bg-primary font-semibold text-white'
                           : between
-                            ? 'bg-blue-100 text-blue-950'
-                            : `rounded-md enabled:hover:bg-stone-100 ${day === today ? 'font-bold text-blue-700' : ''}`
+                            ? 'bg-primary-100 text-primary-dark'
+                            : `rounded-md enabled:hover:bg-stone-100 ${day === today ? 'font-bold text-primary' : ''}`
                       }`}
                       onClick={() => pick(day)}
                     >
@@ -213,7 +207,7 @@ export function Occupancy({ adults, kids, most, onChange }: OccupancyProps) {
 
 function Stepper(props: { label: string; value: number; min: number; isFull: boolean; onChange: (n: number) => void }) {
   const { label, value, min, isFull, onChange } = props
-  const button = 'size-11 text-2xl leading-none text-blue-800 enabled:hover:bg-stone-100 disabled:text-stone-300'
+  const button = 'size-11 text-2xl leading-none text-primary enabled:hover:bg-stone-100 disabled:text-stone-300'
   return (
     <div role="group" aria-label={label} className="flex items-center justify-between">
       <span className="font-medium">{label}</span>

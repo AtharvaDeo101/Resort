@@ -1,4 +1,7 @@
 import { type FormEvent, useState } from 'react'
+import { arrivalsOn } from '../calendar.ts'
+import { formatDate } from '../dates.ts'
+import { GuestListPage } from '../filters.tsx'
 import {
   addPayment,
   billFor,
@@ -14,7 +17,6 @@ import {
   roomState,
   roomTypeOf,
   shortDate,
-  todaySummary,
 } from '../rules.ts'
 import type { Booking, IdType, PaymentMode, ScreenProps } from '../types.ts'
 import { Button, Card, ErrorNote, Field, Input, Label, Page, RoomLabel, Select } from '../ui.tsx'
@@ -33,34 +35,46 @@ const balanceText = (balance: number) =>
 
 function Arrivals({ data, go }: ScreenProps) {
   const today = data.settings.demoDate
-  const { arrivals } = todaySummary(data)
+  const [date, setDate] = useState(today)
+  // The room's state is today's, so it says nothing about a later arrival
+  const ahead = date > today
+  const waiting = data.bookings.filter((b) => b.status === 'Confirmed')
+  const list = arrivalsOn(data, date)
   return (
-    <Page title="Check-in">
-      <Card title="Arrivals" aside={`${arrivals.length} to check in`}>
-        {arrivals.length === 0 && <p>No arrivals left today.</p>}
-        <ul className="divide-y divide-stone-200">
-          {arrivals.map((b) => (
-            <li key={b.id}>
-              <button
-                type="button"
-                onClick={() => go('check-in', b.id)}
-                className="flex min-h-14 w-full items-center gap-3 py-2 text-left hover:bg-stone-50"
-              >
-                <span className="w-10 font-semibold">{b.unitId}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block font-medium text-stone-900">{guestName(data, b.guestId)}</span>
-                  <span className="text-sm text-stone-600">{balanceText(billFor(data, b).balance)}</span>
-                </span>
-                <span className="flex flex-wrap justify-end gap-1">
-                  {b.checkIn < today && <Label tone="amber">Due {shortDate(b.checkIn)}</Label>}
-                  <RoomLabel state={roomState(data, b.unitId)} />
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </Card>
-    </Page>
+    <GuestListPage
+      title="Check-in"
+      heading={date === today ? 'Arrivals' : `Arrivals on ${formatDate(date)}`}
+      count={`${list.length} to check in`}
+      none={date === today ? 'No arrivals left today.' : 'No one is waiting to check in on this day.'}
+      list={list}
+      data={data}
+      extra={
+        ahead
+          ? []
+          : [{ title: 'Room state', options: ['Clean', 'Dirty', 'Occupied', 'Out of order'], of: (b) => roomState(data, b.unitId) }]
+      }
+      date={date}
+      marked={waiting.flatMap((b) => (b.checkIn < today ? [b.checkIn, today] : b.checkIn))}
+      onDate={setDate}
+      reset={date === today ? undefined : { label: 'Back to today', run: () => setDate(today) }}
+      row={(b) => (
+        <button
+          type="button"
+          onClick={() => go('check-in', b.id)}
+          className="flex min-h-14 w-full items-center gap-3 py-2 text-left hover:bg-stone-50"
+        >
+          <span className="w-10 font-semibold">{b.unitId}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-medium text-stone-900">{guestName(data, b.guestId)}</span>
+            <span className="text-sm text-stone-600">{balanceText(billFor(data, b).balance)}</span>
+          </span>
+          <span className="flex flex-wrap justify-end gap-1">
+            {b.checkIn < today && <Label tone="amber">Due {shortDate(b.checkIn)}</Label>}
+            {!ahead && <RoomLabel state={roomState(data, b.unitId)} />}
+          </span>
+        </button>
+      )}
+    />
   )
 }
 

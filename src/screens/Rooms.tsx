@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from 'react'
+import { Ticks } from '../filters.tsx'
 import {
   addDays,
   blockForRepair,
@@ -7,6 +8,7 @@ import {
   markRoom,
   occupant,
   repairToday,
+  roomTypeOf,
   type RoomState,
   roomState,
   shortDate,
@@ -28,8 +30,20 @@ export default function Rooms(props: ScreenProps) {
   const [blocking, setBlocking] = useState<string | null>(null)
   const count = (state: RoomState) => data.units.filter((u) => roomState(data, u.id) === state).length
 
+  // Nothing ticked in a group means everything in it
+  const [wide] = useState(() => matchMedia('(min-width: 48rem)').matches)
+  const [number, setNumber] = useState('')
+  const [types, setTypes] = useState<string[]>([])
+  const [ticked, setTicked] = useState<string[]>([])
+  const shown = data.units.filter(
+    (u) =>
+      u.id.toLowerCase().includes(number.trim().toLowerCase()) &&
+      (!types.length || types.includes(roomTypeOf(data, u.id).name)) &&
+      (!ticked.length || ticked.includes(roomState(data, u.id))),
+  )
+
   return (
-    <Page title="Room status">
+    <Page wide title="Room status" aside={<span role="status">Showing {shown.length} of {data.units.length} rooms</span>}>
       <ul className="flex flex-wrap gap-x-5 gap-y-2">
         {states.map((state) => (
           <li key={state} className="flex items-center gap-2">
@@ -37,18 +51,65 @@ export default function Rooms(props: ScreenProps) {
           </li>
         ))}
       </ul>
-      {data.roomTypes.map((type) => (
-        <section key={type.id}>
-          <h2 className="mb-2 font-semibold text-stone-900">{type.name}</h2>
-          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {data.units
-              .filter((u) => u.roomTypeId === type.id)
-              .map((unit) => (
-                <UnitCard key={unit.id} {...props} unit={unit} onBlock={() => setBlocking(unit.id)} />
-              ))}
-          </ul>
-        </section>
-      ))}
+      <div className="grid items-start gap-4 md:grid-cols-[12rem_minmax(0,1fr)]">
+        {/* Folded on a phone, where it sits above the rooms */}
+        <details open={wide} className="rounded-xl border border-stone-200 bg-white p-4 md:sticky md:top-48 xl:top-38">
+          <summary className="cursor-pointer font-semibold text-primary">Filters</summary>
+          <div className="mt-3 space-y-4">
+            <Field label="Room number">
+              <Input type="search" autoComplete="off" value={number} onChange={(e) => setNumber(e.target.value)} />
+            </Field>
+            <Ticks
+              title="Room type"
+              options={data.roomTypes.map((t) => t.name)}
+              all={data.units.map((u) => roomTypeOf(data, u.id).name)}
+              ticked={types}
+              onChange={setTypes}
+            />
+            <Ticks
+              title="Room state"
+              options={states}
+              all={data.units.map((u) => roomState(data, u.id))}
+              ticked={ticked}
+              onChange={setTicked}
+            />
+            <Button
+              className="w-full"
+              onClick={() => {
+                setNumber('')
+                setTypes([])
+                setTicked([])
+              }}
+            >
+              Clear filters
+            </Button>
+          </div>
+        </details>
+        <div className="min-w-0 space-y-4">
+          {shown.length === 0 && <p>No rooms match. Clear the filters to see every room.</p>}
+          {data.roomTypes.map((type) => {
+            const units = shown.filter((u) => u.roomTypeId === type.id)
+            const total = data.units.filter((u) => u.roomTypeId === type.id).length
+            if (!units.length) return null
+            return (
+              <details key={type.id} open>
+                <summary className="mb-2 min-h-11 cursor-pointer content-center">
+                  <h2 className="inline font-semibold text-primary">{type.name}</h2>{' '}
+                  <span className="text-sm text-stone-600">
+                    {units.length < total && `${units.length} of `}
+                    {total} rooms, {type.beds}
+                  </span>
+                </summary>
+                <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  {units.map((unit) => (
+                    <UnitCard key={unit.id} {...props} unit={unit} onBlock={() => setBlocking(unit.id)} />
+                  ))}
+                </ul>
+              </details>
+            )
+          })}
+        </div>
+      </div>
       {blocking && <BlockPopup data={data} save={save} unitId={blocking} onClose={() => setBlocking(null)} />}
     </Page>
   )

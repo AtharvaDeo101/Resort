@@ -97,7 +97,7 @@ export default function SmoothTab({ items, value, label }: Props) {
       <div
         ref={overlayRef}
         aria-hidden
-        className={`pointer-events-none absolute inset-0 bg-white text-blue-900 ${track} ${selected < 0 ? 'invisible' : ''}`}
+        className={`pointer-events-none absolute inset-0 bg-white text-primary-dark ${track} ${selected < 0 ? 'invisible' : ''}`}
       >
         {items.map(({ id, title, icon: Icon }) => (
           <span key={id} className={tab}>

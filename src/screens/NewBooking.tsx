@@ -1,4 +1,5 @@
-import { type FormEvent, type ReactNode, useRef, useState } from 'react'
+import { type FormEvent, Fragment, type ReactNode, useRef, useState } from 'react'
+import { BedDouble } from 'lucide-react'
 import scene from '../assets/resort.jpg'
 import { createBooking, datesRefusal, guestByMobile, type NewBooking as Draft, nextBookingId, previewBill, unitRefusal } from '../newBooking.ts'
 import {
@@ -10,17 +11,23 @@ import {
   occupant,
   parseRupees,
   roomRefusal,
+  type RoomState,
   roomState,
   roomTypeOf,
   shortDate,
 } from '../rules.ts'
-import type { BookingSource, Data, Guest, MealPlan, PaymentMode, ScreenProps } from '../types.ts'
+import type { BookingSource, Data, Guest, MealPlan, PaymentMode, ScreenProps, Unit } from '../types.ts'
 import { Button, Card, ErrorNote, Field, Input, RoomLabel, Select } from '../ui.tsx'
 import { DateRange, Occupancy } from '../StayPicker.tsx'
 import { useAction } from './props.ts'
 
-const sources: BookingSource[] = ['Phone', 'Walk-in', 'Travel site', 'Agent']
-const mealPlans: MealPlan[] = ['Room only', 'With breakfast']
+// A room type's photo is src/assets/rooms/<type id>.jpg: deluxe, executive, suite or family.
+const photos = import.meta.glob<string>('../assets/rooms/*.{jpg,jpeg,png,webp}', { eager: true, import: 'default' })
+const photoOf = (typeId: string) =>
+  Object.entries(photos).find(([path]) => path.split('/').at(-1)!.split('.')[0].toLowerCase() === typeId)?.[1]
+const roomStates: RoomState[] = ['Clean', 'Dirty', 'Occupied', 'Out of order']
+const noFilters = { types: [] as string[], states: [] as RoomState[], number: '' }
+type Filters = typeof noFilters
 const modes: PaymentMode[] = ['Cash', 'UPI', 'Card', 'Bank']
 const upTo = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => String(from + i))
 
@@ -50,6 +57,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
       reference: '',
     }
   })
+  const [filters, setFilters] = useState(noFilters)
   const change = (next: Partial<typeof form>) => {
     action.setError('')
     setForm({ ...form, ...next })
@@ -67,6 +75,14 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
 
   const badDates = datesRefusal(data, form.checkIn, form.checkOut)
   const free = badDates ? [] : freeUnits(data, form.checkIn, form.checkOut, form.adults + form.children)
+  // Nothing ticked in a group means all of it
+  const shown = free.filter(
+    (u) =>
+      (filters.types.length === 0 || filters.types.includes(u.roomTypeId)) &&
+      (filters.states.length === 0 || filters.states.includes(roomState(data, u.id))) &&
+      u.id.includes(filters.number.trim().toUpperCase()),
+  )
+  const hiddenChoice = free.some((u) => u.id === form.unitId) && !shown.some((u) => u.id === form.unitId)
   const badUnit = badDates ? null : unitRefusal(data, draft)
   const bill = badDates || badUnit ? null : previewBill(data, draft)
   const badDiscount =
@@ -86,16 +102,21 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
 
   return (
     <>
-      <div className="relative h-88 overflow-hidden bg-blue-950 md:h-140">
-        <img src={scene} alt="" className="absolute inset-0 size-full object-cover object-[50%_80%]" />
+      <div className="relative h-88 overflow-hidden bg-primary-dark shadow-2xl shadow-black/60 md:h-[620px]">
+        {/* Starts just under the pinned bar, so the sign shows. A mirrored copy fills the strip behind the bar. */}
+        <div className="absolute inset-x-0 top-20 bottom-0 md:top-46 xl:top-32">
+          <img src={scene} alt="" className="absolute size-full -translate-y-full -scale-y-100 object-cover object-top md:object-[35%_0%]" />
+          <img src={scene} alt="" className="absolute size-full object-cover object-top md:object-[35%_0%]" />
+        </div>
+        <div className="absolute inset-x-0 top-0 h-20 bg-linear-to-b from-primary-dark from-20% to-transparent" />
         <div className="absolute inset-0 bg-linear-to-r from-black/70 via-black/30 to-transparent" />
-        <div className="relative mx-auto flex h-full max-w-6xl flex-col justify-center px-4 pt-20 pb-8 text-white md:pt-32">
+        <div className="relative mx-auto flex h-full max-w-7xl flex-col justify-center px-4 pt-30 pb-8 text-white md:pt-32">
           <h1 className="text-3xl font-bold md:text-5xl">New booking</h1>
           <p className="mt-2 max-w-xl text-balance md:text-xl">Pick the dates and guests to see which units are free.</p>
         </div>
       </div>
-      <div className="relative mx-auto -mt-8 max-w-6xl px-4">
-        <div className="grid gap-1 rounded-lg bg-amber-400 p-1 shadow-lg md:grid-cols-[1fr_1fr_auto]">
+      <div className="relative mx-auto -mt-8 max-w-7xl px-4">
+        <div className="grid gap-1 rounded-lg bg-primary p-1 shadow-lg md:grid-cols-[1fr_1fr_auto]">
           <DateRange
             today={today}
             checkIn={form.checkIn}
@@ -106,7 +127,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
           <button
             type="button"
             disabled={!!badDates}
-            className="min-h-14 rounded-md bg-blue-700 px-6 text-lg font-semibold text-white hover:bg-blue-800 disabled:bg-stone-500"
+            className="min-h-14 rounded-md bg-secondary px-6 text-lg font-semibold text-primary-dark hover:bg-secondary-dark disabled:bg-stone-200 disabled:text-stone-600"
             onClick={() => units.current?.scrollIntoView({ behavior: 'smooth' })}
           >
             {badDates ? 'Show free units' : `Show ${free.length} free`}
@@ -124,21 +145,24 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
           e.preventDefault()
           submit('calendar')
         }}
-        className="mx-auto grid max-w-6xl items-start gap-4 p-4 text-stone-800 lg:grid-cols-[3fr_2fr]"
+        className="mx-auto grid max-w-7xl items-start gap-4 p-4 text-stone-800 md:grid-cols-[11rem_1fr] lg:grid-cols-[11rem_1fr_17rem]"
       >
+        <FilterPanel data={data} free={free} filters={filters} onChange={setFilters} />
         <div className="min-w-0 space-y-4">
           <Card title="Guest">
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Mobile">
+              <Field label="Mobile *">
                 <Input
+                  required
                   type="tel"
                   autoComplete="off"
                   value={form.mobile}
                   onChange={(e) => change({ mobile: e.target.value })}
                 />
               </Field>
-              <Field label="Name">
+              <Field label="Name *">
                 <Input
+                  required
                   autoComplete="off"
                   readOnly={!!guest}
                   value={guest?.name ?? form.name}
@@ -149,27 +173,8 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
             {guest && <PastStays data={data} guest={guest} />}
           </Card>
 
-          <Card title="Booking">
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Source">
-                <Select
-                  options={sources}
-                  value={form.source}
-                  onChange={(e) => change({ source: e.target.value as BookingSource })}
-                />
-              </Field>
-              <Field label="Meal plan">
-                <Select
-                  options={mealPlans}
-                  value={form.mealPlan}
-                  onChange={(e) => change({ mealPlan: e.target.value as MealPlan })}
-                />
-              </Field>
-            </div>
-          </Card>
-
           <div ref={units} className="scroll-mt-4">
-            <Card title="Unit" aside={badDates ? undefined : `${free.length} free, state as of now`}>
+            <Card title="Unit" aside={badDates ? undefined : `${shown.length < free.length ? `${shown.length} of ` : ''}${free.length} free, state as of now`}>
               {form.unitId && badUnit && (
                 <div className="mb-3">
                   <ErrorNote>{badUnit}. Choose another unit</ErrorNote>
@@ -177,40 +182,70 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
               )}
               {badDates && <p>Enter valid dates to see free units.</p>}
               {!badDates && free.length === 0 && <p>No unit is free for these dates and this many guests.</p>}
+              {free.length > 0 && shown.length === 0 && <p>No free room matches these filters.</p>}
+              {hiddenChoice && (
+                <p className="mb-3 rounded-lg bg-primary-50 px-3 py-2 text-sm text-primary-dark">
+                  {form.unitId} is still chosen, but your filters are hiding it.
+                </p>
+              )}
               <div className="space-y-4">
                 {data.roomTypes.map((type) => {
-                  const ofType = free.filter((u) => u.roomTypeId === type.id)
+                  const ofType = shown.filter((u) => u.roomTypeId === type.id)
                   if (ofType.length === 0) return null
                   const price = form.mealPlan === 'With breakfast' ? type.withBreakfastPrice : type.roomOnlyPrice
+                  const photo = photoOf(type.id)
                   return (
-                    <fieldset key={type.id}>
-                      <legend className="mb-2 text-sm text-stone-600">
-                        {type.name}, {money(price)} a night, up to {type.maxGuests} guests
-                      </legend>
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                        {ofType.map((u) => (
-                          <label
-                            key={u.id}
-                            className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-stone-300 px-3 hover:bg-stone-50 has-checked:border-blue-800 has-checked:bg-blue-50"
-                          >
-                            <input
-                              type="radio"
-                              name="unit"
-                              className="size-4 accent-blue-800"
-                              checked={form.unitId === u.id}
-                              onChange={() => change({ unitId: u.id })}
-                            />
-                            <span className="mr-auto font-semibold">{u.id}</span>
-                            <span className="text-right">
-                              <RoomLabel state={roomState(data, u.id)} />
-                              {occupant(data, u.id) && (
-                                <span className="block text-xs text-stone-600">
-                                  until {shortDate(occupant(data, u.id)!.checkOut)}
+                    <fieldset key={type.id} className="min-w-0 rounded-2xl border border-stone-300 p-3">
+                      <legend className="sr-only">{type.name}</legend>
+                      <div className="grid gap-3 sm:grid-cols-[13rem_1fr]">
+                        <div className="self-start overflow-hidden rounded-xl border border-stone-200 shadow-sm">
+                          {photo ? (
+                            <img src={photo} alt={type.name} className="aspect-4/3 w-full object-cover" />
+                          ) : (
+                            <div className="flex aspect-4/3 flex-col items-center justify-center gap-1 bg-primary-50 text-sm text-primary">
+                              <BedDouble aria-hidden className="size-8" />
+                              Photo to come
+                            </div>
+                          )}
+                          <div className="space-y-1 p-3 text-sm text-stone-600">
+                            <h3 className="text-lg leading-tight font-bold text-primary-dark">{type.name}</h3>
+                            <p>{type.beds}</p>
+                            <p>
+                              Up to {type.maxGuests} guests · {free.filter((u) => u.roomTypeId === type.id).length} free
+                            </p>
+                            <p className="pt-1">
+                              <span className="text-lg font-bold text-stone-900">{money(price)}</span> per night
+                            </p>
+                          </div>
+                        </div>
+                        {/* Beside the card the list is as tall as the card and scrolls; on a phone it sits below */}
+                        <div className="relative">
+                          <div className="grid max-h-72 auto-rows-min grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-2 overflow-y-auto p-1 sm:absolute sm:inset-0 sm:max-h-none">
+                            {ofType.map((u) => (
+                              <label
+                                key={u.id}
+                                className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-stone-300 px-3 hover:bg-stone-50 has-checked:border-primary has-checked:bg-primary-50"
+                              >
+                                <input
+                                  type="radio"
+                                  name="unit"
+                                  className="size-4 accent-primary"
+                                  checked={form.unitId === u.id}
+                                  onChange={() => change({ unitId: u.id })}
+                                />
+                                <span className="mr-auto font-semibold">{u.id}</span>
+                                <span className="text-right">
+                                  <RoomLabel state={roomState(data, u.id)} />
+                                  {occupant(data, u.id) && (
+                                    <span className="block text-xs text-stone-600">
+                                      until {shortDate(occupant(data, u.id)!.checkOut)}
+                                    </span>
+                                  )}
                                 </span>
-                              )}
-                            </span>
-                          </label>
-                        ))}
+                              </label>
+                            ))}
+                          </div>
+                        </div>
                       </div>
                     </fieldset>
                   )
@@ -237,7 +272,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
             <label className="mt-3 flex min-h-11 items-center gap-3">
               <input
                 type="checkbox"
-                className="size-5 accent-blue-800"
+                className="size-5 accent-primary"
                 checked={form.extraBed}
                 onChange={(e) => change({ extraBed: e.target.checked })}
               />
@@ -247,7 +282,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
           </Card>
         </div>
 
-        <div className="min-w-0 space-y-4 lg:sticky lg:top-48 xl:top-38">
+        <div className="min-w-0 space-y-4 md:col-start-2 lg:sticky lg:col-start-3 lg:top-48 xl:top-38">
           <Card title="Advance" aside="Optional">
             <div className="grid grid-cols-2 gap-3">
               <Field label="Amount (₹)">
@@ -274,7 +309,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
                 Save booking
               </Button>
               {form.checkIn === today && (
-                <Button className="w-full" onClick={() => submit('check-in')}>
+                <Button className="w-full" onClick={(e) => e.currentTarget.form!.reportValidity() && submit('check-in')}>
                   Save and check in
                 </Button>
               )}
@@ -286,12 +321,72 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
   )
 }
 
+function FilterPanel(props: { data: Data; free: Unit[]; filters: Filters; onChange: (next: Filters) => void }) {
+  const { data, free, filters, onChange } = props
+  // Folded on a phone, where it sits above the form
+  const [wide] = useState(() => matchMedia('(min-width: 48rem)').matches)
+  const toggle = <T,>(list: T[], item: T) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item])
+  const tick = (label: ReactNode, count: number, checked: boolean, onTick: () => void) => (
+    <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm md:min-h-9">
+      <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={checked} onChange={onTick} />
+      <span className="mr-auto">{label}</span>
+      <span className="text-stone-600 tabular-nums">{count}</span>
+    </label>
+  )
+  return (
+    <details
+      open={wide}
+      className="min-w-0 rounded-xl border border-stone-200 bg-white p-4 md:sticky md:top-48 xl:top-38"
+    >
+      <summary className="cursor-pointer font-semibold text-primary">Filters</summary>
+      <div className="mt-3 space-y-4">
+        <Field label="Room number">
+          <Input
+            type="search"
+            autoComplete="off"
+            value={filters.number}
+            onChange={(e) => onChange({ ...filters, number: e.target.value })}
+            // Enter here must not save the booking
+            onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()}
+          />
+        </Field>
+        <fieldset>
+          <legend className="text-sm font-semibold text-stone-900">Room type</legend>
+          {data.roomTypes.map((t) => (
+            <Fragment key={t.id}>
+              {tick(t.name, free.filter((u) => u.roomTypeId === t.id).length, filters.types.includes(t.id), () =>
+                onChange({ ...filters, types: toggle(filters.types, t.id) }),
+              )}
+            </Fragment>
+          ))}
+        </fieldset>
+        <fieldset>
+          <legend className="text-sm font-semibold text-stone-900">Room state</legend>
+          {roomStates.map((state) => (
+            <Fragment key={state}>
+              {tick(
+                <RoomLabel state={state} />,
+                free.filter((u) => roomState(data, u.id) === state).length,
+                filters.states.includes(state),
+                () => onChange({ ...filters, states: toggle(filters.states, state) }),
+              )}
+            </Fragment>
+          ))}
+        </fieldset>
+        <Button className="w-full" onClick={() => onChange(noFilters)}>
+          Clear filters
+        </Button>
+      </div>
+    </details>
+  )
+}
+
 function PastStays({ data, guest }: { data: Data; guest: Guest }) {
   const own = data.bookings
     .filter((b) => b.guestId === guest.id && b.status !== 'Cancelled')
     .toSorted((a, b) => b.checkIn.localeCompare(a.checkIn))
   return (
-    <div className="mt-3 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-950">
+    <div className="mt-3 rounded-lg bg-primary-50 px-3 py-2 text-sm text-primary-dark">
       <p className="font-medium">Returning guest{guest.notes && `: ${guest.notes}`}</p>
       <ul>
         {own.map((b) => (

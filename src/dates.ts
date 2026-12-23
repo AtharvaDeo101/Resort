@@ -17,3 +17,14 @@ export function formatDate(date: ISODate): string {
     timeZone: 'UTC',
   })
 }
+
+/** Months are 'YYYY-MM'. */
+export const addMonths = (month: string, n: number) => {
+  const d = new Date(`${month}-01T00:00:00Z`)
+  d.setUTCMonth(d.getUTCMonth() + n)
+  return d.toISOString().slice(0, 7)
+}
+
+/** '2026-12' as 'December 2026'. */
+export const monthName = (month: string) =>
+  new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })

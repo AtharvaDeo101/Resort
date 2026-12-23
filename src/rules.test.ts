@@ -26,6 +26,7 @@ import {
   monthRevenue,
   parseRupees,
   presentCount,
+  addStockItem,
   recordStock,
   refundDue,
   removeUnit,
@@ -63,7 +64,7 @@ const byId = (d: Data, id: string) => find(d, (b) => b.id === id)
 const cash = (rupees: number) => ({ amount: rs(rupees), mode: 'Cash' as const, reference: '' })
 const upi = (rupees: number) => ({ amount: rs(rupees), mode: 'UPI' as const, reference: 'T1' })
 
-const unpaidDeparture = (d: Data) => find(d, (b) => b.unitId === 'C5' && b.status === 'Checked-in')
+const unpaidDeparture = (d: Data) => find(d, (b) => b.unitId === 'E5' && b.status === 'Checked-in')
 const dirtyArrival = (d: Data) => find(d, (b) => b.unitId === '204' && b.status === 'Confirmed')
 const ids = (n: number) =>
   Array.from({ length: n }, (_, i) => ({ name: `Adult ${i}`, idType: 'Passport' as const, last4: '1234' }))
@@ -97,7 +98,7 @@ test('test bill 1: Deluxe, 1 night, discount and bonfire', () => {
   assert.equal(bill.balance, 0)
 })
 
-test('test bill 2: Cottage, 2 nights, part paid', () => {
+test('test bill 2: Executive, 2 nights, part paid', () => {
   const d = fresh()
   const bill = billFor(d, unpaidDeparture(d))
   assert.equal(bill.room, rs(16800))
@@ -163,7 +164,7 @@ test('repair blocks clash; cancelled, no-show and checked-out bookings do not', 
   const d = fresh()
   assert.equal(findClash(d, '206', day(2), day(4))?.kind, 'repair')
   assert.equal(findClash(d, '206', day(3), day(4)), null)
-  assert.equal(findClash(d, 'C4', day(3), day(5)), null) // cancelled
+  assert.equal(findClash(d, 'E4', day(3), day(5)), null) // cancelled
   assert.equal(findClash(d, '203', day(-5), day(-4)), null) // no-show
   assert.equal(findClash(d, '101', day(-40), day(-38)), null) // checked out
 })
@@ -171,8 +172,9 @@ test('repair blocks clash; cancelled, no-show and checked-out bookings do not', 
 test('free units fit the guests and leave out taken and blocked ones', () => {
   const d = fresh()
   const list = freeUnits(d, today, day(1), 4).map((u) => u.id)
-  assert.ok(list.includes('C2') && list.includes('V3'))
-  for (const id of ['103', '105', '206', 'C1', 'V1', 'V2']) assert.ok(!list.includes(id), id)
+  assert.ok(list.includes('E2') && list.includes('F3'))
+  for (const id of ['103', '206', 'E1', 'F1', 'F2']) assert.ok(!list.includes(id), id)
+  assert.deepEqual(freeUnits(d, today, day(1), 5).map((u) => u.id), ['F3', 'F4']) // only Family holds 5
   assert.ok(!freeUnits(d, today, day(1), 1).some((u) => u.id === '206'))
   assert.deepEqual(freeUnits(d, today, today, 1), [])
 })
@@ -188,11 +190,11 @@ test('moving a booking onto a taken unit is refused and names the booking in the
 
 test('bad dates and too many guests are refused', () => {
   const d = fresh()
-  const booking = find(d, (b) => b.unitId === 'V3' && b.status === 'Confirmed') // 6 guests
+  const booking = find(d, (b) => b.unitId === 'F3' && b.status === 'Confirmed') // 6 guests
   refused(changeStay(d, booking.id, { checkOut: booking.checkIn }), /after check-in/)
   refused(changeStay(d, booking.id, { checkIn: day(-1) }), /past/)
   refused(changeStay(d, booking.id, { checkOut: '' }), /both dates/)
-  refused(changeStay(d, booking.id, { unitId: 'C2' }), /holds 4 guests/)
+  refused(changeStay(d, booking.id, { unitId: 'E2' }), /holds 4 guests/)
 })
 
 // ---------- Statuses, check-in and check-out ----------
@@ -228,7 +230,7 @@ test('check-in is refused while blocked, still occupied, too early or without pr
     repairBlocks: [...d.repairBlocks, { id: 'rx', unitId: '204', from: today, to: day(1), reason: 'Leak' }],
   }
   refused(checkIn(blocked, id, ids(2)), /out of order/)
-  refused(checkIn(d, find(d, (b) => b.unitId === 'C5' && b.status === 'Confirmed').id, ids(2)), /still occupied/)
+  refused(checkIn(d, find(d, (b) => b.unitId === 'E5' && b.status === 'Confirmed').id, ids(2)), /still occupied/)
   refused(checkIn(d, find(d, (b) => b.unitId === '201' && b.status === 'Confirmed').id, ids(2)), /starts on/)
   const clean = ok(markRoom(d, '204', true))
   refused(checkIn(clean, id, ids(1)), /each of the 2 adults/)
@@ -246,19 +248,19 @@ test('check-out waits for a zero balance; cash plus UPI settles it and the room 
   assert.equal(billFor(paid, byId(paid, id)).balance, 0)
   const left = ok(checkOut(paid, id))
   assert.equal(byId(left, id).status, 'Checked-out')
-  assert.equal(roomState(left, 'C5'), 'Dirty')
+  assert.equal(roomState(left, 'E5'), 'Dirty')
   refused(checkOut(left, id), /cannot become/)
 })
 
 test('leaving early charges nights stayed, at least one, and frees the rest', () => {
   const d = fresh()
-  const fourNights = find(d, (b) => b.unitId === 'C1' && b.status === 'Checked-in') // here 2 nights of 4
+  const fourNights = find(d, (b) => b.unitId === 'E1' && b.status === 'Checked-in') // here 2 nights of 4
   assert.match(checkOutRefusal(d, fourNights.id)!, /Leaving today/)
   const early = ok(leaveEarly(d, fourNights.id))
   assert.equal(billFor(early, byId(early, fourNights.id)).nights, 2)
-  assert.equal(findClash(early, 'C1', today, day(2)), null)
+  assert.equal(findClash(early, 'E1', today, day(2)), null)
 
-  const arrivedToday = find(d, (b) => b.unitId === 'C6' && b.status === 'Checked-in')
+  const arrivedToday = find(d, (b) => b.unitId === 'S2' && b.status === 'Checked-in')
   const sameDay = ok(leaveEarly(d, arrivedToday.id))
   assert.equal(billFor(sameDay, byId(sameDay, arrivedToday.id)).nights, 1)
 })
@@ -268,10 +270,10 @@ test('staying longer checks the extra nights; a guest in the house can move to a
   const { id } = unpaidDeparture(d) // C5 has an arrival today
   refused(changeStay(d, id, { checkOut: day(1) }), /Ritu Agarwal/)
   refused(changeStay(d, id, { checkOut: day(1), unitId: '204' }), /Deepak|taken|dirty/)
-  const moved = ok(changeStay(d, id, { checkOut: day(1), unitId: 'C2' }))
+  const moved = ok(changeStay(d, id, { checkOut: day(1), unitId: 'E2' }))
   assert.equal(billFor(moved, byId(moved, id)).nights, 3)
-  assert.equal(roomState(moved, 'C2'), 'Occupied')
-  assert.equal(roomState(moved, 'C5'), 'Dirty')
+  assert.equal(roomState(moved, 'E2'), 'Occupied')
+  assert.equal(roomState(moved, 'E5'), 'Dirty')
   refused(changeStay(d, id, { checkIn: day(-1) }), /already checked in/)
   // A repair that ended today overlaps nights already spent, not the ones to come
   const repaired = ok(endRepair(d, 'r1'))
@@ -327,7 +329,7 @@ test('cancelling returns the chosen refund and keeps the rest as a cancellation 
   const asked = ok(cancelBooking(d, id, 'Cancelled', upi(1500), 'Receptionist'))
   assert.equal(billFor(asked, byId(asked, id)).total, rs(2500))
   assert.equal(billFor(asked, byId(asked, id)).balance, -rs(1500))
-  assert.equal(findClash(asked, 'C3', day(3), day(5)), null)
+  assert.equal(findClash(asked, 'E3', day(3), day(5)), null)
   const settled = ok(decideRefund(asked, asked.payments.at(-1)!.id, true, 'Owner'))
   assert.equal(billFor(settled, byId(settled, id)).balance, 0)
 
@@ -380,7 +382,7 @@ test('Today matches a hand count of the sample data', () => {
   const s = todaySummary(fresh())
   assert.equal(s.arrivals.length, 4)
   assert.equal(s.departures.length, 2)
-  assert.deepEqual([s.occupied, s.outOfOrder, s.units], [8, 1, 24])
+  assert.deepEqual([s.occupied, s.outOfOrder, s.units], [8, 1, 95])
   assert.ok(s.dues.some((x) => x.balance === rs(15768)))
   assert.ok(!s.dues.some((x) => x.booking.unitId === '101')) // paid in full
   assert.equal(s.refundsWaiting.length, 1)
@@ -415,6 +417,23 @@ test('stock is the sum of its movements and never goes below zero', () => {
   assert.equal(stockLeft(ok(recordStock(d, 's4', 10, 'Stock in', 'Owner')), 's4'), 46)
 })
 
+test('a new stock item starts with the quantity on the shelf', () => {
+  const d = fresh()
+  const tea = { name: ' Green tea ', unitOfMeasure: 'boxes', lowStockLevel: 5, photo: 'data:image/jpeg;base64,x' }
+  const added = ok(addStockItem(d, tea, 20, 'Owner'))
+  const item = added.stockItems.at(-1)!
+  assert.equal(item.name, 'Green tea')
+  assert.equal(item.photo, tea.photo)
+  assert.equal(stockLeft(added, item.id), 20)
+  assert.equal(ok(addStockItem(d, tea, 0, 'Owner')).stockMovements.length, d.stockMovements.length)
+  refused(addStockItem(added, { ...tea, name: 'green TEA' }, 1, 'Owner'), /already in the list/)
+  refused(addStockItem(d, { ...tea, name: ' ' }, 1, 'Owner'), /item name/)
+  refused(addStockItem(d, { ...tea, unitOfMeasure: '' }, 1, 'Owner'), /counted/)
+  refused(addStockItem(d, tea, NaN, 'Owner'), /whole number/)
+  refused(addStockItem(d, { ...tea, lowStockLevel: -1 }, 1, 'Owner'), /low stock/)
+  refused(addStockItem(d, tea, 1, 'Receptionist'), /Only the owner/)
+})
+
 test('the receptionist can only record stock used, and cannot change staff or settings', () => {
   const d = fresh()
   refused(recordStock(d, 's4', 1, 'Stock in', 'Receptionist'), /Only the owner/)
@@ -422,8 +441,8 @@ test('the receptionist can only record stock used, and cannot change staff or se
   refused(saveStaff(d, d.staff[0], 'Receptionist'), /Only the owner/)
   refused(markAttendance(d, 'e1', true, 'Receptionist'), /Only the owner/)
   refused(saveSettings(d, d.settings, d.roomTypes, 'Receptionist'), /Only the owner/)
-  refused(addUnit(d, 'C9', 'cottage', 'Receptionist'), /Only the owner/)
-  refused(removeUnit(d, 'C8', 'Receptionist'), /Only the owner/)
+  refused(addUnit(d, 'E99', 'executive', 'Receptionist'), /Only the owner/)
+  refused(removeUnit(d, 'E8', 'Receptionist'), /Only the owner/)
 })
 
 test('present count covers active staff on the demo date', () => {
@@ -453,16 +472,16 @@ test('settings refuse bad values; a price change leaves saved bookings alone', (
   const dearer = d.roomTypes.map((t) => ({ ...t, roomOnlyPrice: rs(9999) }))
   const saved = ok(saveSettings(d, d.settings, dearer, 'Owner'))
   assert.equal(billFor(saved, unpaidDeparture(saved)).total, rs(20768))
-  refused(addUnit(d, 'c1', 'cottage', 'Owner'), /already exists/)
-  refused(removeUnit(d, 'C1', 'Owner'), /on record/)
-  assert.equal(ok(removeUnit(d, 'C8', 'Owner')).units.length, 23)
+  refused(addUnit(d, 'e1', 'executive', 'Owner'), /already exists/)
+  refused(removeUnit(d, 'E1', 'Owner'), /on record/)
+  assert.equal(ok(removeUnit(d, 'E8', 'Owner')).units.length, 94)
 })
 
 test('rules never edit the data they are given', () => {
   const d = fresh()
   const { id } = unpaidDeparture(d)
   ok(addPayment(d, id, cash(1)))
-  ok(changeStay(d, id, { unitId: 'C2' }))
+  ok(changeStay(d, id, { unitId: 'E2' }))
   ok(cancelBooking(d, dirtyArrival(d).id, 'Cancelled', cash(500), 'Owner'))
   ok(recordStock(d, 's1', 1, 'Used', 'Owner'))
   assert.deepEqual(d, fresh())

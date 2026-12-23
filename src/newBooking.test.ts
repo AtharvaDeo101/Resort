@@ -37,7 +37,7 @@ const refusal = (change: Partial<NewBooking>) => {
 test('both test bills come out the same live and after saving', () => {
   const cases: [Partial<NewBooking>, number, number][] = [
     [{ discountPerNight: 50000, extras: [{ extra: bonfire, quantity: 1 }], advance: cash(5144) }, 514400, 0],
-    [{ unitId: 'C8', checkOut: day(16), extras: [{ extra: bonfire, quantity: 1 }], advance: cash(5000) }, 2076800, 1576800],
+    [{ unitId: 'E8', checkOut: day(16), extras: [{ extra: bonfire, quantity: 1 }], advance: cash(5000) }, 2076800, 1576800],
   ]
   for (const [change, total, balance] of cases) {
     const live = previewBill(data, { ...base, ...change })
@@ -83,7 +83,7 @@ test('bad input is refused and nothing is changed', () => {
   assert.match(refusal({ checkIn: '' }), /both dates/)
   assert.match(refusal({ unitId: '' }), /Choose a unit/)
   assert.match(refusal({ adults: 0 }), /one adult/)
-  assert.match(refusal({ adults: 3, children: 1 }), /3 guests at most/)
+  assert.match(refusal({ adults: 4, children: 1 }), /4 guests at most/)
   assert.match(refusal({ unitId: '102', checkIn: day(1), checkOut: day(3) }), /taken by Swati Chavan/)
   assert.match(refusal({ unitId: '206', checkIn: day(1), checkOut: day(2) }), /repair/)
   assert.match(refusal({ discountPerNight: 67501 }), /manager approval/)

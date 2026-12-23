@@ -21,12 +21,15 @@ import type {
 
 const rs = (rupees: number): Paise => rupees * 100
 
-// PLACEHOLDER until the owner confirms: villa price, all breakfast prices, maximum guests,
-// which rooms are Deluxe, the extra-bed price and every extra except Bonfire.
+// From the owner: the four types, their beds, and 14 Deluxe, 56 Executive and 21 Suite rooms.
+// PLACEHOLDER until the owner confirms: every price, maximum guests, room numbers, how many
+// Family rooms there are, the extra-bed price and every extra except Bonfire.
+const kingAndSofas = 'King-size bed + 2 sofa-cum-beds'
 const roomTypes: RoomType[] = [
-  { id: 'deluxe', name: 'Deluxe', roomOnlyPrice: rs(4500), withBreakfastPrice: rs(5100), maxGuests: 3 },
-  { id: 'cottage', name: 'Cottage', roomOnlyPrice: rs(8400), withBreakfastPrice: rs(9200), maxGuests: 4 },
-  { id: 'villa', name: 'Villa', roomOnlyPrice: rs(12000), withBreakfastPrice: rs(13200), maxGuests: 6 },
+  { id: 'deluxe', name: 'Deluxe Room', beds: kingAndSofas, roomOnlyPrice: rs(4500), withBreakfastPrice: rs(5100), maxGuests: 4 },
+  { id: 'executive', name: 'Executive Room', beds: kingAndSofas, roomOnlyPrice: rs(8400), withBreakfastPrice: rs(9200), maxGuests: 4 },
+  { id: 'suite', name: 'Suite Room', beds: kingAndSofas, roomOnlyPrice: rs(10000), withBreakfastPrice: rs(11000), maxGuests: 4 },
+  { id: 'family', name: 'Family Room', beds: 'Two beds + sofa lounge', roomOnlyPrice: rs(12000), withBreakfastPrice: rs(13200), maxGuests: 6 },
 ]
 
 const bonfire: Extra = { name: 'Bonfire', price: rs(800), gstRate: 18 }
@@ -38,16 +41,18 @@ const extras: Extra[] = [
   { name: 'Laundry', price: rs(300), gstRate: 18 },
 ]
 
+const numbered = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `${prefix}${i + 1}`)
 const unitIds = [
-  ...['101', '102', '103', '104', '105', '106'],
-  ...['201', '202', '203', '204', '205', '206'],
-  ...['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8'],
-  ...['V1', 'V2', 'V3', 'V4'],
+  ...numbered('10', 7),
+  ...numbered('20', 7),
+  ...numbered('E', 56),
+  ...numbered('S', 21),
+  ...numbered('F', 4),
 ]
 const dirtyUnits = ['106', '204']
 
 const typeOf = (unitId: string) =>
-  roomTypes[unitId.startsWith('C') ? 1 : unitId.startsWith('V') ? 2 : 0]
+  roomTypes['ESF'.indexOf(unitId[0]) + 1]
 
 // Guest number in the booking list below = position here, starting at 1.
 const guestList: [name: string, notes?: string][] = [
@@ -106,18 +111,18 @@ const rows: Row[] = [
   { guest: 1, unit: '101', from: -40, nights: 2, adults: 2, status: 'Checked-out', paid: 'full' },
   { guest: 2, unit: '102', from: -30, nights: 1, adults: 2, status: 'Checked-out', paid: 'full' },
   { guest: 3, unit: '103', from: -25, nights: 3, adults: 3, status: 'Checked-out', extraBed: true, paid: 'full' },
-  { guest: 4, unit: 'C2', from: -21, nights: 2, adults: 2, children: 1, status: 'Checked-out', source: 'Travel site', paid: 'full' },
-  { guest: 5, unit: 'V1', from: -18, nights: 2, adults: 4, children: 1, status: 'Checked-out', extras: [bonfire, dinner], paid: 'full' },
-  { guest: 1, unit: 'C1', from: -15, nights: 2, adults: 2, status: 'Checked-out', breakfast: true, paid: 'full' },
+  { guest: 4, unit: 'E2', from: -21, nights: 2, adults: 2, children: 1, status: 'Checked-out', source: 'Travel site', paid: 'full' },
+  { guest: 5, unit: 'F1', from: -18, nights: 2, adults: 4, children: 1, status: 'Checked-out', extras: [bonfire, dinner], paid: 'full' },
+  { guest: 1, unit: 'E1', from: -15, nights: 2, adults: 2, status: 'Checked-out', breakfast: true, paid: 'full' },
   { guest: 6, unit: '104', from: -14, nights: 1, adults: 1, status: 'Checked-out', source: 'Walk-in', paid: 'full' },
   // The plan's first test bill: ₹5,144
   { guest: 7, unit: '201', from: -12, nights: 1, adults: 2, status: 'Checked-out', discount: 500, extras: [bonfire], paid: 'full' },
-  { guest: 8, unit: 'C3', from: -10, nights: 3, adults: 2, children: 2, status: 'Checked-out', source: 'Agent', paid: 'full' },
+  { guest: 8, unit: 'E3', from: -10, nights: 3, adults: 2, children: 2, status: 'Checked-out', source: 'Agent', paid: 'full' },
   { guest: 9, unit: '202', from: -8, nights: 2, adults: 2, status: 'Checked-out', paid: 'full' },
   { guest: 2, unit: '105', from: -7, nights: 2, adults: 2, status: 'Checked-out', breakfast: true, paid: 'full' },
-  { guest: 10, unit: 'V2', from: -6, nights: 2, adults: 5, status: 'Checked-out', source: 'Travel site', paid: 'full' },
+  { guest: 10, unit: 'F2', from: -6, nights: 2, adults: 5, status: 'Checked-out', source: 'Travel site', paid: 'full' },
   { guest: 8, unit: '203', from: -5, nights: 1, adults: 2, status: 'No-show' },
-  { guest: 11, unit: 'C4', from: -4, nights: 2, adults: 2, status: 'Checked-out', extras: [bonfire], paid: 'full' },
+  { guest: 11, unit: 'S1', from: -4, nights: 2, adults: 2, status: 'Checked-out', extras: [bonfire], paid: 'full' },
   { guest: 12, unit: '203', from: -3, nights: 2, adults: 2, children: 1, status: 'Checked-out', paid: 'full' },
   { guest: 13, unit: '106', from: -2, nights: 1, adults: 1, status: 'Checked-out', source: 'Walk-in', paid: 'full' },
   // Left this morning, so 204 is still dirty
@@ -125,33 +130,33 @@ const rows: Row[] = [
 
   // Staying now
   // Unpaid departure today, and the plan's second test bill: ₹20,768 with ₹15,768 due
-  { guest: 15, unit: 'C5', from: -2, nights: 2, adults: 2, status: 'Checked-in', extras: [bonfire], paid: 5000 },
+  { guest: 15, unit: 'E5', from: -2, nights: 2, adults: 2, status: 'Checked-in', extras: [bonfire], paid: 5000 },
   { guest: 17, unit: '101', from: -1, nights: 1, adults: 1, status: 'Checked-in', source: 'Walk-in', paid: 'full' },
   { guest: 18, unit: '102', from: -1, nights: 3, adults: 2, status: 'Checked-in', breakfast: true, paid: 3000 },
-  { guest: 19, unit: 'C1', from: -2, nights: 4, adults: 2, children: 2, status: 'Checked-in', source: 'Agent', extras: [dinner], paid: 10000 },
-  { guest: 20, unit: 'V1', from: -1, nights: 2, adults: 4, children: 2, status: 'Checked-in', extras: [bonfire, dinner], paid: 8000 },
+  { guest: 19, unit: 'E1', from: -2, nights: 4, adults: 2, children: 2, status: 'Checked-in', source: 'Agent', extras: [dinner], paid: 10000 },
+  { guest: 20, unit: 'F1', from: -1, nights: 2, adults: 4, children: 2, status: 'Checked-in', extras: [bonfire, dinner], paid: 8000 },
   { guest: 21, unit: '205', from: -3, nights: 4, adults: 3, status: 'Checked-in', extraBed: true, paid: 4000 },
-  { guest: 22, unit: 'C6', from: 0, nights: 2, adults: 2, status: 'Checked-in', source: 'Walk-in', paid: 6000 },
+  { guest: 22, unit: 'S2', from: 0, nights: 2, adults: 2, status: 'Checked-in', source: 'Walk-in', paid: 6000 },
   { guest: 23, unit: '103', from: -1, nights: 2, adults: 2, children: 1, status: 'Checked-in', source: 'Travel site' },
 
   // Arriving today
   { guest: 24, unit: '204', from: 0, nights: 2, adults: 2, status: 'Confirmed', paid: 2000 }, // dirty room
-  { guest: 16, unit: 'C5', from: 0, nights: 2, adults: 2, children: 1, status: 'Confirmed', paid: 5000 }, // same-day turnover
+  { guest: 16, unit: 'E5', from: 0, nights: 2, adults: 2, children: 1, status: 'Confirmed', paid: 5000 }, // same-day turnover
   { guest: 25, unit: '104', from: 0, nights: 1, adults: 1, status: 'Confirmed', source: 'Travel site' },
-  { guest: 26, unit: 'V2', from: 0, nights: 3, adults: 4, status: 'Confirmed', breakfast: true, discount: 1000, paid: 10000 },
+  { guest: 26, unit: 'F2', from: 0, nights: 3, adults: 4, status: 'Confirmed', breakfast: true, discount: 1000, paid: 10000 },
 
   // Coming up
   { guest: 27, unit: '201', from: 1, nights: 2, adults: 2, status: 'Confirmed' },
   { guest: 10, unit: '206', from: 2, nights: 1, adults: 2, status: 'Cancelled' },
   { guest: 28, unit: '105', from: 2, nights: 3, adults: 2, status: 'Confirmed', source: 'Agent', paid: 3000 },
-  { guest: 6, unit: 'C4', from: 3, nights: 2, adults: 2, status: 'Cancelled', paid: 5000 }, // refund requested below
-  { guest: 29, unit: 'C3', from: 3, nights: 2, adults: 3, status: 'Confirmed', paid: 4000 },
-  { guest: 30, unit: 'V3', from: 4, nights: 2, adults: 6, status: 'Confirmed', source: 'Travel site', paid: 8000 },
-  { guest: 1, unit: 'C2', from: 5, nights: 2, adults: 2, status: 'Confirmed', paid: 4000 }, // returning guest
+  { guest: 6, unit: 'E4', from: 3, nights: 2, adults: 2, status: 'Cancelled', paid: 5000 }, // refund requested below
+  { guest: 29, unit: 'E3', from: 3, nights: 2, adults: 3, status: 'Confirmed', paid: 4000 },
+  { guest: 30, unit: 'F3', from: 4, nights: 2, adults: 6, status: 'Confirmed', source: 'Travel site', paid: 8000 },
+  { guest: 1, unit: 'E2', from: 5, nights: 2, adults: 2, status: 'Confirmed', paid: 4000 }, // returning guest
   { guest: 3, unit: '202', from: 6, nights: 2, adults: 2, status: 'Confirmed' },
-  { guest: 12, unit: 'C7', from: 7, nights: 3, adults: 2, children: 1, status: 'Confirmed', paid: 5000 },
+  { guest: 12, unit: 'S3', from: 7, nights: 3, adults: 2, children: 1, status: 'Confirmed', paid: 5000 },
   { guest: 9, unit: '106', from: 9, nights: 1, adults: 2, status: 'Confirmed' },
-  { guest: 5, unit: 'V1', from: 10, nights: 2, adults: 4, children: 1, status: 'Confirmed', paid: 10000 },
+  { guest: 5, unit: 'F1', from: 10, nights: 2, adults: 4, children: 1, status: 'Confirmed', paid: 10000 },
 ]
 
 // Other adults in the party, for the ID records.
@@ -171,11 +176,9 @@ const stockList: [name: string, unit: string, low: number, opening: number, used
   ['Tea bags', 'pieces', 60, 300, 140],
   ['Coffee sachets', 'pieces', 60, 300, 110],
   ['Sugar sachets', 'pieces', 100, 500, 220],
-  ['Floor cleaner', 'litres', 5, 20, 9],
   ['Laundry powder', 'kg', 5, 25, 21], // low
   ['Light bulbs', 'pieces', 10, 30, 6, 2],
   ['Firewood', 'kg', 40, 200, 90],
-  ['Room freshener', 'cans', 6, 24, 10],
 ]
 
 const staffList: [name: string, role: string, shift: 'Morning' | 'Evening' | 'Night'][] = [

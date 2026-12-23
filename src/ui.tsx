@@ -5,7 +5,7 @@ import { type ComponentProps, type ReactNode, useEffect, useRef } from 'react'
 import type { RoomState } from './rules.ts'
 
 const buttonStyles = {
-  primary: 'bg-blue-800 text-white hover:bg-blue-900',
+  primary: 'bg-secondary font-semibold text-primary-dark hover:bg-secondary-dark',
   secondary: 'border border-stone-300 bg-white text-stone-800 hover:bg-stone-100',
   danger: 'border border-red-300 bg-white text-red-700 hover:bg-red-50',
 }
@@ -18,7 +18,7 @@ export function Button({
   return (
     <button
       type="button"
-      className={`min-h-11 rounded-lg px-4 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:cursor-not-allowed disabled:border-transparent disabled:bg-stone-200 disabled:text-stone-500 ${buttonStyles[look]} ${className}`}
+      className={`min-h-11 rounded-lg px-4 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:border-transparent disabled:bg-stone-200 disabled:text-stone-500 ${buttonStyles[look]} ${className}`}
       {...rest}
     />
   )
@@ -34,7 +34,7 @@ export function Field({ label, children }: { label: string; children: ReactNode 
 }
 
 const control =
-  'min-h-11 w-full min-w-0 rounded-lg border border-stone-300 bg-white px-3 text-base text-stone-900 focus-visible:outline-2 focus-visible:outline-blue-700'
+  'min-h-11 w-full min-w-0 rounded-lg border border-stone-300 bg-white px-3 text-base text-stone-900 focus-visible:outline-2 focus-visible:outline-primary'
 
 export const Input = (props: ComponentProps<'input'>) => <input className={control} {...props} />
 
@@ -53,7 +53,7 @@ export function Card({ title, aside, children }: { title?: string; aside?: React
     <section className="rounded-xl border border-stone-200 bg-white p-4">
       {title && (
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3">
-          <h2 className="font-semibold text-stone-900">{title}</h2>
+          <h2 className="font-semibold text-primary">{title}</h2>
           {aside && <span className="text-sm text-stone-600">{aside}</span>}
         </div>
       )}
@@ -62,11 +62,12 @@ export function Card({ title, aside, children }: { title?: string; aside?: React
   )
 }
 
-export function Page({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+export function Page(props: { title: string; aside?: ReactNode; wide?: boolean; children: ReactNode }) {
+  const { title, aside, wide, children } = props
   return (
-    <div className="mx-auto max-w-6xl space-y-4 p-4 text-stone-800">
+    <div className={`mx-auto space-y-4 p-4 text-stone-800 ${wide ? 'max-w-7xl' : 'max-w-6xl'}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold text-stone-900">{title}</h1>
+        <h1 className="border-l-4 border-secondary pl-3 text-2xl font-bold text-primary-dark">{title}</h1>
         {aside}
       </div>
       {children}
@@ -119,12 +120,14 @@ export function Popup({ title, onClose, children }: { title: string; onClose: ()
       ref={ref}
       aria-label={title}
       onCancel={(e) => {
+        // Closing a file picker inside the pop-up also sends "cancel" here
+        if (e.target !== e.currentTarget) return
         e.preventDefault()
         onClose()
       }}
       className="m-auto w-[min(26rem,calc(100vw-2rem))] rounded-xl p-5 text-stone-800 backdrop:bg-stone-900/40"
     >
-      <h2 className="mb-4 text-lg font-semibold text-stone-900">{title}</h2>
+      <h2 className="mb-4 text-lg font-semibold text-primary">{title}</h2>
       {children}
     </dialog>
   )

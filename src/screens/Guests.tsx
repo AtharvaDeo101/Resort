@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from 'react'
 import { search } from '../data.ts'
+import { Ticks } from '../filters.tsx'
 import { guestHistory, saveGuest } from '../guests.ts'
 import { billFor, money, roomTypeOf, shortDate } from '../rules.ts'
 import type { Booking, Guest, ScreenProps } from '../types.ts'
@@ -15,42 +16,93 @@ function GuestList({ data, go }: ScreenProps) {
   const [text, setText] = useState('')
   // The shared search needs two characters; until then show everyone.
   const found = text.trim().length < 2 ? data.guests : search(data, text).guests
-  const guests = found.toSorted((a, b) => a.name.localeCompare(b.name))
+
+  // Nothing ticked in a group means everything in it
+  const [wide] = useState(() => matchMedia('(min-width: 48rem)').matches)
+  const [stays, setStays] = useState<string[]>([])
+  const [kinds, setKinds] = useState<string[]>([])
+  const everyone = data.guests.map((guest) => {
+    const history = guestHistory(data, guest.id)
+    // A guest can be staying now and have another booking coming up
+    const now = [history.staying.length && 'Staying now', history.upcoming.length && 'Upcoming'].filter((x) => typeof x === 'string')
+    return { guest, ...history, now: now.length ? now : ['No booking now'], kind: history.past.length ? 'Returning' : 'No past stays' }
+  })
+  const guests = everyone
+    .filter(
+      (g) =>
+        found.includes(g.guest) &&
+        (!stays.length || g.now.some((n) => stays.includes(n))) &&
+        (!kinds.length || kinds.includes(g.kind)),
+    )
+    .toSorted((a, b) => a.guest.name.localeCompare(b.guest.name))
   return (
-    <Page title="Guests" aside={<span className="text-stone-600">{guests.length} shown</span>}>
-      <Field label="Name or mobile">
-        <Input type="search" autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} />
-      </Field>
-      {guests.length === 0 && <Card>No guest found.</Card>}
-      {/* Cards on a phone, one ruled list on a computer */}
-      <ul className="grid gap-3 md:gap-0 md:divide-y md:divide-stone-200 md:rounded-xl md:border md:border-stone-200 md:bg-white">
-        {guests.map((g) => {
-          const { staying, upcoming, past } = guestHistory(data, g.id)
-          return (
-            <li key={g.id}>
-              <button
-                type="button"
-                onClick={() => go('guests', { guest: g.id })}
-                className="grid min-h-14 w-full grid-cols-[1fr_auto] items-center gap-x-4 rounded-xl border border-stone-200 bg-white px-4 py-2 text-left hover:bg-stone-50 md:grid-cols-[2fr_1fr_1fr_2fr] md:border-0"
-              >
-                <span className="font-medium text-stone-900">{g.name}</span>
-                <span className="text-stone-600 tabular-nums">{g.mobile}</span>
-                <span className="text-sm text-stone-600">
-                  {past.length} past {past.length === 1 ? 'stay' : 'stays'}
-                </span>
-                <span className="flex flex-wrap justify-end gap-1">
-                  {staying.map((b) => (
-                    <Label key={b.id} tone="blue">
-                      Staying, {b.unitId}
-                    </Label>
-                  ))}
-                  {upcoming[0] && <Label tone="green">Next {shortDate(upcoming[0].checkIn)}</Label>}
-                </span>
-              </button>
-            </li>
-          )
-        })}
-      </ul>
+    <Page wide title="Guests" aside={<span role="status">Showing {guests.length} of {data.guests.length} guests</span>}>
+      <div className="grid items-start gap-4 md:grid-cols-[12rem_minmax(0,1fr)]">
+        {/* Folded on a phone, where it sits above the list */}
+        <details open={wide} className="rounded-xl border border-stone-200 bg-white p-4 md:sticky md:top-48 xl:top-38">
+          <summary className="cursor-pointer font-semibold text-primary">Filters</summary>
+          <div className="mt-3 space-y-4">
+            <Ticks
+              title="Booking"
+              options={['Staying now', 'Upcoming', 'No booking now']}
+              all={everyone.flatMap((g) => g.now)}
+              ticked={stays}
+              onChange={setStays}
+            />
+            <Ticks
+              title="Past stays"
+              options={['Returning', 'No past stays']}
+              all={everyone.map((g) => g.kind)}
+              ticked={kinds}
+              onChange={setKinds}
+            />
+            <Button
+              className="w-full"
+              onClick={() => {
+                setText('')
+                setStays([])
+                setKinds([])
+              }}
+            >
+              Clear filters
+            </Button>
+          </div>
+        </details>
+        <div className="min-w-0 space-y-3">
+          <div className="sm:w-64">
+            <Field label="Name or mobile">
+              <Input type="search" autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} />
+            </Field>
+          </div>
+          {guests.length === 0 && <Card>No guests match. Change the search or clear the filters.</Card>}
+          {/* Cards on a phone, one ruled list on a computer */}
+          <ul className="grid gap-3 md:gap-0 md:divide-y md:divide-stone-200 md:rounded-xl md:border md:border-stone-200 md:bg-white">
+            {guests.map(({ guest: g, staying, upcoming, past }) => (
+              <li key={g.id}>
+                <button
+                  type="button"
+                  onClick={() => go('guests', { guest: g.id })}
+                  className="grid min-h-14 w-full grid-cols-[1fr_auto] items-center gap-x-4 rounded-xl border border-stone-200 bg-white px-4 py-2 text-left hover:bg-stone-50 md:grid-cols-[2fr_1fr_1fr_2fr] md:border-0"
+                >
+                  <span className="font-medium text-stone-900">{g.name}</span>
+                  <span className="text-stone-600 tabular-nums">{g.mobile}</span>
+                  <span className="text-sm text-stone-600">
+                    {past.length} past {past.length === 1 ? 'stay' : 'stays'}
+                  </span>
+                  <span className="flex flex-wrap justify-end gap-1">
+                    {staying.map((b) => (
+                      <Label key={b.id} tone="blue">
+                        Staying, {b.unitId}
+                      </Label>
+                    ))}
+                    {upcoming[0] && <Label tone="green">Next {shortDate(upcoming[0].checkIn)}</Label>}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
     </Page>
   )
 }

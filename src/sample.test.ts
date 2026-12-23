@@ -15,8 +15,15 @@ for (const today of ['2026-12-23', '2026-12-31', '2028-02-28']) {
   test(`${today}: sizes and links`, () => {
     assert.deepEqual(
       [d.units, d.guests, d.bookings, d.stockItems, d.staff].map((x) => x.length),
-      [24, 30, 40, 15, 10],
+      [95, 30, 40, 13, 10],
     )
+    // The owner's counts; the 4 Family rooms are a placeholder
+    assert.deepEqual(d.roomTypes.map((t) => [t.name, d.units.filter((u) => u.roomTypeId === t.id).length]), [
+      ['Deluxe Room', 14],
+      ['Executive Room', 56],
+      ['Suite Room', 21],
+      ['Family Room', 4],
+    ])
     for (const list of [d.units, d.guests, d.bookings, d.guestIds, d.charges, d.payments, d.stockMovements])
       assert.equal(new Set(list.map((x) => x.id)).size, list.length)
     assert.equal(new Set(d.guests.map((g) => g.mobile)).size, 30)
@@ -65,8 +72,8 @@ for (const today of ['2026-12-23', '2026-12-31', '2028-02-28']) {
     assert.ok(d.stockItems.some((s) => left(s.id) <= s.lowStockLevel))
     assert.ok(d.stockItems.every((s) => left(s.id) >= 0))
 
-    // Unpaid departure: the ₹20,768 cottage bill with ₹5,000 paid
-    const due = active.find((b) => b.unitId === 'C5' && b.checkOut === today)!
+    // Unpaid departure: the ₹20,768 Executive bill with ₹5,000 paid
+    const due = active.find((b) => b.unitId === 'E5' && b.checkOut === today)!
     assert.equal(due.pricePerNight, 840000)
     assert.equal(due.checkIn, addDays(today, -2))
     assert.equal(paid(due.id), 500000)

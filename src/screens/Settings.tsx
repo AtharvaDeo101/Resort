@@ -68,7 +68,8 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
       extraBedPrice: amount(form.extraBedPrice),
       extras: form.extras.map((x) => ({ name: x.name, price: amount(x.price), gstRate: wholeNumber(x.gstRate) })),
     }
-    const roomTypes = form.types.map((t) => ({
+    const roomTypes = form.types.map((t, i) => ({
+      ...data.roomTypes[i],
       id: t.id,
       name: t.name,
       roomOnlyPrice: amount(t.roomOnly),
