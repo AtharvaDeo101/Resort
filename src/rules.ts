@@ -1,0 +1,666 @@
+// Every business rule. No screen code and no saving here, so this file moves to the full app as it is.
+//
+// Functions that change something never edit the data they are given. They return either
+// { ok: true, data } with a new copy to save, or { ok: false, reason } with a sentence to show.
+
+import type {
+  Attendance,
+  Booking,
+  BookingStatus,
+  Charge,
+  Data,
+  GuestId,
+  ISODate,
+  Paise,
+  Payment,
+  PaymentMode,
+  Percent,
+  RepairBlock,
+  RoomType,
+  Settings,
+  Staff,
+  StockMovement,
+  Unit,
+} from './types.ts'
+
+export type Result = { ok: true; data: Data } | { ok: false; reason: string }
+
+const done = (data: Data): Result => ({ ok: true, data })
+const refuse = (reason: string): Result => ({ ok: false, reason })
+
+// ---------- Dates, money and ids ----------
+
+const DAY = 86_400_000
+
+export const addDays = (date: ISODate, days: number): ISODate =>
+  new Date(Date.parse(date) + days * DAY).toISOString().slice(0, 10)
+
+export const nightsBetween = (from: ISODate, to: ISODate) => (Date.parse(to) - Date.parse(from)) / DAY
+
+const isDate = (date: ISODate) => /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date))
+
+/** '2026-12-23' becomes '23 Dec'. */
+export const shortDate = (date: ISODate) =>
+  new Date(date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+
+/** 2076800 becomes '₹20,768'. Paise are shown only when there are some. */
+export function money(amount: Paise): string {
+  const digits = amount % 100 === 0 ? 0 : 2
+  const text = (Math.abs(amount) / 100).toLocaleString('en-IN', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })
+  return `${amount < 0 ? '-' : ''}₹${text}`
+}
+
+/** Reads rupees typed by staff. Returns null for anything that is not a plain amount. */
+export function parseRupees(text: string): Paise | null {
+  const clean = text.replaceAll(',', '').trim()
+  return /^\d{1,9}(\.\d{1,2})?$/.test(clean) ? Math.round(Number(clean) * 100) : null
+}
+
+const isPositive = (n: number) => Number.isSafeInteger(n) && n > 0
+const isPercent = (n: number) => Number.isInteger(n) && n >= 0 && n <= 100
+const isMobile = (mobile: string) => /^\d{10}$/.test(mobile)
+
+export function newId(prefix: string, existing: { id: string }[]): string {
+  const used = new Set(existing.map((x) => x.id))
+  let n = existing.length + 1
+  while (used.has(`${prefix}${n}`)) n++
+  return `${prefix}${n}`
+}
+
+// ---------- Permissions ----------
+
+export type Role = 'Owner' | 'Receptionist'
+export type OwnerArea = 'revenue' | 'approve refunds' | 'manage stock' | 'staff' | 'settings'
+
+/** Bookings, check-in, check-out, payments, rooms and guests are open to both, so they are not listed. */
+export const can = (role: Role, _area: OwnerArea) => role === 'Owner'
+
+const ownerOnly = (what: string) => refuse(`Only the owner can ${what}`)
+
+// ---------- Availability ----------
+
+export type Clash = { kind: 'booking'; booking: Booking } | { kind: 'repair'; block: RepairBlock }
+
+/** A check-out and a check-in on the same day do not overlap. */
+const overlaps = (a: { from: ISODate; to: ISODate }, from: ISODate, to: ISODate) => from < a.to && to > a.from
+
+const isActive = (b: Booking) => b.status === 'Confirmed' || b.status === 'Checked-in'
+
+export function findClash(
+  data: Data,
+  unitId: string,
+  from: ISODate,
+  to: ISODate,
+  ignoreBookingId?: string,
+): Clash | null {
+  const booking = data.bookings.find(
+    (b) =>
+      b.unitId === unitId &&
+      b.id !== ignoreBookingId &&
+      isActive(b) &&
+      overlaps({ from: b.checkIn, to: b.checkOut }, from, to),
+  )
+  if (booking) return { kind: 'booking', booking }
+  const block = data.repairBlocks.find((r) => r.unitId === unitId && overlaps(r, from, to))
+  return block ? { kind: 'repair', block } : null
+}
+
+export function clashReason(data: Data, clash: Clash): string {
+  if (clash.kind === 'repair') {
+    const { unitId, from, to, reason } = clash.block
+    return `${unitId} is blocked for repair (${reason}) from ${shortDate(from)} to ${shortDate(to)}`
+  }
+  const { id, unitId, guestId, checkIn, checkOut } = clash.booking
+  return `${unitId} is taken by ${guestName(data, guestId)} (${id}) from ${shortDate(checkIn)} to ${shortDate(checkOut)}`
+}
+
+/** Units with no clash that hold this many guests, adults and children together. */
+export function freeUnits(
+  data: Data,
+  from: ISODate,
+  to: ISODate,
+  guests: number,
+  ignoreBookingId?: string,
+): Unit[] {
+  if (!(from < to)) return []
+  return data.units.filter(
+    (u) => roomTypeOf(data, u.id).maxGuests >= guests && !findClash(data, u.id, from, to, ignoreBookingId),
+  )
+}
+
+// ---------- Looking things up ----------
+
+export const guestName = (data: Data, guestId: string) =>
+  data.guests.find((g) => g.id === guestId)?.name ?? 'Unknown guest'
+
+export function roomTypeOf(data: Data, unitId: string): RoomType {
+  const unit = data.units.find((u) => u.id === unitId)
+  const type = data.roomTypes.find((t) => t.id === unit?.roomTypeId)
+  if (!type) throw new Error(`Unit ${unitId} has no room type`)
+  return type
+}
+
+function bookingOf(data: Data, bookingId: string): Booking {
+  const booking = data.bookings.find((b) => b.id === bookingId)
+  if (!booking) throw new Error(`No booking ${bookingId}`)
+  return booking
+}
+
+const withBooking = (data: Data, booking: Booking): Data => ({
+  ...data,
+  bookings: data.bookings.map((b) => (b.id === booking.id ? booking : b)),
+})
+
+const withClean = (data: Data, unitId: string, clean: boolean): Data => ({
+  ...data,
+  units: data.units.map((u) => (u.id === unitId ? { ...u, clean } : u)),
+})
+
+// ---------- Rooms ----------
+
+export type RoomState = 'Clean' | 'Occupied' | 'Dirty' | 'Out of order'
+
+export const occupant = (data: Data, unitId: string) =>
+  data.bookings.find((b) => b.unitId === unitId && b.status === 'Checked-in')
+
+export const repairToday = (data: Data, unitId: string) =>
+  data.repairBlocks.find(
+    (r) => r.unitId === unitId && r.from <= data.settings.demoDate && r.to > data.settings.demoDate,
+  )
+
+export function roomState(data: Data, unitId: string): RoomState {
+  if (occupant(data, unitId)) return 'Occupied'
+  if (repairToday(data, unitId)) return 'Out of order'
+  return data.units.find((u) => u.id === unitId)?.clean ? 'Clean' : 'Dirty'
+}
+
+/** Why a guest cannot be put in this unit right now, or null if they can. */
+export function roomRefusal(data: Data, unitId: string): string | null {
+  switch (roomState(data, unitId)) {
+    case 'Clean':
+      return null
+    case 'Dirty':
+      return `${unitId} is dirty. Mark it clean or swap the unit`
+    case 'Out of order':
+      return `${unitId} is out of order. Swap the unit`
+    case 'Occupied':
+      return `${unitId} is still occupied by ${guestName(data, occupant(data, unitId)!.guestId)}`
+  }
+}
+
+export function markRoom(data: Data, unitId: string, clean: boolean): Result {
+  if (occupant(data, unitId)) return refuse(`${unitId} is occupied, so it cannot be marked clean or dirty`)
+  return done(withClean(data, unitId, clean))
+}
+
+export function blockForRepair(data: Data, unitId: string, from: ISODate, to: ISODate, reason: string): Result {
+  if (!isDate(from) || !isDate(to)) return refuse('Enter both dates')
+  if (from < data.settings.demoDate) return refuse('A repair cannot start in the past')
+  if (to <= from) return refuse('The day it is ready must be after the start date')
+  if (!reason.trim()) return refuse('Enter the reason for the repair')
+  if (from === data.settings.demoDate && occupant(data, unitId)) return refuse(roomRefusal(data, unitId)!)
+  const clash = findClash(data, unitId, from, to)
+  if (clash) return refuse(clashReason(data, clash))
+  const block = { id: newId('r', data.repairBlocks), unitId, from, to, reason: reason.trim() }
+  return done({ ...data, repairBlocks: [...data.repairBlocks, block] })
+}
+
+/** Frees the unit from today. A block that has not started is removed completely. */
+export function endRepair(data: Data, blockId: string): Result {
+  const today = data.settings.demoDate
+  return done({
+    ...data,
+    repairBlocks: data.repairBlocks.flatMap((r) => {
+      if (r.id !== blockId) return [r]
+      return r.from < today ? [{ ...r, to: today }] : []
+    }),
+  })
+}
+
+// ---------- Bill ----------
+
+export function discountRefusal(price: Paise, discount: Paise, limit: Percent): string | null {
+  if (!Number.isSafeInteger(discount) || discount < 0) return 'Enter a discount of zero or more'
+  return discount * 100 > price * limit ? 'Needs manager approval' : null
+}
+
+/** The rate depends on the price per night after discount, including any extra bed. */
+export const roomGstRate = (perNight: Paise, s: Settings): Percent =>
+  perNight <= s.roomGstLimit ? s.roomGstLow : s.roomGstHigh
+
+/** Half the GST, in whole paise. CGST and SGST are always equal, so work out one and double it. */
+const halfGst = (amount: Paise, rate: Percent): Paise => Math.round((amount * rate) / 200)
+
+export type Bill = {
+  nights: number
+  /** Price for all nights, before discount. */
+  room: Paise
+  discount: Paise
+  extraBed: Paise
+  roomGstRate: Percent
+  roomGst: Paise
+  extras: { id: string; date: ISODate; description: string; amount: Paise; gstRate: Percent; gst: Paise }[]
+  cgst: Paise
+  sgst: Paise
+  /** Added to reach a whole rupee. Can be negative. */
+  rounding: Paise
+  total: Paise
+  received: Paise
+  refunded: Paise
+  /** Refunds waiting for the owner. They do not change the balance yet. */
+  refundsWaiting: Paise
+  /** Above zero, the guest owes it. Below zero, the resort does. */
+  balance: Paise
+}
+
+type StayPrice = Pick<
+  Booking,
+  'checkIn' | 'checkOut' | 'pricePerNight' | 'discountPerNight' | 'extraBedPerNight' | 'status'
+>
+
+/** Works for a booking that is not saved yet too, so New booking can show the price live. */
+export function calculateBill(stay: StayPrice, charges: Charge[], payments: Payment[], s: Settings): Bill {
+  // A stay that never happened has no room charge, only a cancellation charge if one was kept.
+  const stayed = stay.status !== 'Cancelled' && stay.status !== 'No-show'
+  const nights = stayed ? nightsBetween(stay.checkIn, stay.checkOut) : 0
+
+  const perNight = stay.pricePerNight - stay.discountPerNight + stay.extraBedPerNight
+  const rate = roomGstRate(perNight, s)
+  const roomHalf = halfGst(perNight * nights, rate)
+
+  const extras = charges.map(({ id, date, description, amount, gstRate }) => ({
+    id,
+    date,
+    description,
+    amount,
+    gstRate,
+    gst: halfGst(amount, gstRate) * 2,
+  }))
+
+  const half = extras.reduce((n, e) => n + e.gst / 2, roomHalf)
+  const exact = perNight * nights + extras.reduce((n, e) => n + e.amount, 0) + half * 2
+  const total = Math.round(exact / 100) * 100
+
+  const add = (match: (p: Payment) => boolean) => payments.filter(match).reduce((n, p) => n + p.amount, 0)
+  const received = add((p) => p.kind === 'Received')
+  const refunded = add((p) => p.kind === 'Refunded' && p.approval === 'Approved')
+
+  return {
+    nights,
+    room: stay.pricePerNight * nights,
+    discount: stay.discountPerNight * nights,
+    extraBed: stay.extraBedPerNight * nights,
+    roomGstRate: rate,
+    roomGst: roomHalf * 2,
+    extras,
+    cgst: half,
+    sgst: half,
+    rounding: total - exact,
+    total,
+    received,
+    refunded,
+    refundsWaiting: add((p) => p.kind === 'Refunded' && p.approval === 'Requested'),
+    balance: total - received + refunded,
+  }
+}
+
+export const billFor = (data: Data, booking: Booking): Bill =>
+  calculateBill(
+    booking,
+    data.charges.filter((c) => c.bookingId === booking.id),
+    data.payments.filter((p) => p.bookingId === booking.id),
+    data.settings,
+  )
+
+/** Extras can be added any time during the stay, or in advance. */
+export function addCharge(
+  data: Data,
+  bookingId: string,
+  charge: { description: string; amount: Paise; gstRate: Percent },
+): Result {
+  const booking = bookingOf(data, bookingId)
+  if (!isActive(booking)) return refuse(`${booking.id} is ${booking.status}, so charges cannot be added`)
+  if (!charge.description.trim()) return refuse('Enter what the charge is for')
+  if (!isPositive(charge.amount)) return refuse('Enter an amount above zero')
+  if (!isPercent(charge.gstRate)) return refuse('Enter a GST rate from 0 to 100')
+  const saved: Charge = {
+    id: newId('c', data.charges),
+    bookingId,
+    date: data.settings.demoDate,
+    description: charge.description.trim(),
+    amount: charge.amount,
+    gstRate: charge.gstRate,
+  }
+  return done({ ...data, charges: [...data.charges, saved] })
+}
+
+export type NewPayment = { amount: Paise; mode: PaymentMode; reference: string }
+
+export function addPayment(data: Data, bookingId: string, payment: NewPayment): Result {
+  const booking = bookingOf(data, bookingId)
+  if (!isActive(booking)) return refuse(`${booking.id} is ${booking.status}, so payments cannot be added`)
+  if (!isPositive(payment.amount)) return refuse('Enter an amount above zero')
+  return done(withPayment(data, bookingId, payment, { kind: 'Received' }))
+}
+
+type PaymentKind = { kind: 'Received' } | { kind: 'Refunded'; approval: 'Requested' | 'Approved' | 'Rejected' }
+
+const withPayment = (data: Data, bookingId: string, p: NewPayment, kind: PaymentKind): Data => ({
+  ...data,
+  payments: [
+    ...data.payments,
+    {
+      id: newId('p', data.payments),
+      bookingId,
+      date: data.settings.demoDate,
+      amount: p.amount,
+      mode: p.mode,
+      reference: p.reference.trim(),
+      ...kind,
+    },
+  ],
+})
+
+/** The owner's own refund needs no second approval. The receptionist's waits for the owner. */
+const refundKind = (role: Role): PaymentKind => ({
+  kind: 'Refunded',
+  approval: can(role, 'approve refunds') ? 'Approved' : 'Requested',
+})
+
+/** What is still owed to the guest and not already waiting for approval. */
+export const refundDue = (bill: Bill): Paise => Math.max(0, -bill.balance - bill.refundsWaiting)
+
+export function requestRefund(data: Data, bookingId: string, refund: NewPayment, role: Role): Result {
+  const due = refundDue(billFor(data, bookingOf(data, bookingId)))
+  if (!isPositive(refund.amount)) return refuse('Enter an amount above zero')
+  if (refund.amount > due) return refuse(due ? `Only ${money(due)} can be returned` : 'There is nothing to return')
+  return done(withPayment(data, bookingId, refund, refundKind(role)))
+}
+
+export function decideRefund(data: Data, paymentId: string, approve: boolean, role: Role): Result {
+  if (!can(role, 'approve refunds')) return ownerOnly('approve a refund')
+  const refund = data.payments.find((p) => p.id === paymentId)
+  if (refund?.kind !== 'Refunded' || refund.approval !== 'Requested') return refuse('This refund is not waiting for approval')
+  // An extra charge or a longer stay may have used up the money since it was requested.
+  if (approve && refund.amount > -billFor(data, bookingOf(data, refund.bookingId)).balance)
+    return refuse('The guest is no longer owed this much. Reject it and ask for a new request')
+  // Money leaves the desk on the day it is approved, so date it then.
+  const decided: Payment = {
+    ...refund,
+    date: approve ? data.settings.demoDate : refund.date,
+    approval: approve ? 'Approved' : 'Rejected',
+  }
+  return done({ ...data, payments: data.payments.map((p) => (p.id === paymentId ? decided : p)) })
+}
+
+// ---------- Booking statuses ----------
+
+const nextStatuses: Record<BookingStatus, BookingStatus[]> = {
+  Confirmed: ['Checked-in', 'Cancelled', 'No-show'],
+  'Checked-in': ['Checked-out'],
+  'Checked-out': [],
+  Cancelled: [],
+  'No-show': [],
+}
+
+export const statusRefusal = (from: BookingStatus, to: BookingStatus): string | null =>
+  nextStatuses[from].includes(to) ? null : `A ${from} booking cannot become ${to}`
+
+/** Change dates or move unit. The price per night stays as agreed when booked. */
+export function changeStay(
+  data: Data,
+  bookingId: string,
+  change: Partial<Pick<Booking, 'unitId' | 'checkIn' | 'checkOut'>>,
+): Result {
+  const booking = bookingOf(data, bookingId)
+  const next = { ...booking, ...change }
+  const today = data.settings.demoDate
+  if (!isActive(booking)) return refuse(`${booking.id} is ${booking.status}, so it cannot be changed`)
+  if (!isDate(next.checkIn) || !isDate(next.checkOut)) return refuse('Enter both dates')
+  if (next.checkOut <= next.checkIn) return refuse('Check-out must be after check-in')
+  if (next.checkIn !== booking.checkIn) {
+    if (booking.status === 'Checked-in') return refuse('The guest has already checked in, so check-in cannot change')
+    if (next.checkIn < today) return refuse('Check-in cannot be in the past')
+  }
+  if (next.checkOut !== booking.checkOut && next.checkOut < today) return refuse('Check-out cannot be in the past')
+  const type = roomTypeOf(data, next.unitId)
+  if (next.adults + next.children > type.maxGuests)
+    return refuse(`${next.unitId} holds ${type.maxGuests} guests; this booking has ${next.adults + next.children}`)
+  // Nights already spent in the house cannot clash with anything, only the ones still to come.
+  const from = booking.status === 'Checked-in' && next.checkIn < today ? today : next.checkIn
+  const clash = findClash(data, next.unitId, from, next.checkOut, booking.id)
+  if (clash) return refuse(clashReason(data, clash))
+
+  const moved = next.unitId !== booking.unitId
+  if (moved && booking.status === 'Checked-in') {
+    const refusal = roomRefusal(data, next.unitId)
+    if (refusal) return refuse(refusal)
+    // The room the guest just left needs cleaning.
+    return done(withClean(withBooking(data, next), booking.unitId, false))
+  }
+  return done(withBooking(data, next))
+}
+
+/** The last day charged if the guest leaves today: nights stayed, at least one. */
+export function earlyCheckOut(data: Data, booking: Booking): ISODate {
+  const firstNight = addDays(booking.checkIn, 1)
+  return data.settings.demoDate > firstNight ? data.settings.demoDate : firstNight
+}
+
+export const leaveEarly = (data: Data, bookingId: string): Result =>
+  changeStay(data, bookingId, { checkOut: earlyCheckOut(data, bookingOf(data, bookingId)) })
+
+export function checkInRefusal(data: Data, bookingId: string): string | null {
+  const booking = bookingOf(data, bookingId)
+  const today = data.settings.demoDate
+  const status = statusRefusal(booking.status, 'Checked-in')
+  if (status) return status
+  if (booking.checkIn > today) return `This booking starts on ${shortDate(booking.checkIn)}`
+  if (booking.checkOut <= today) return `This booking ended on ${shortDate(booking.checkOut)}`
+  return roomRefusal(data, booking.unitId)
+}
+
+export function checkIn(data: Data, bookingId: string, ids: Pick<GuestId, 'name' | 'idType' | 'last4'>[]): Result {
+  const refusal = checkInRefusal(data, bookingId)
+  if (refusal) return refuse(refusal)
+  const booking = bookingOf(data, bookingId)
+  if (ids.length !== booking.adults) return refuse(`Record an ID for each of the ${booking.adults} adults`)
+  if (ids.some((g) => !g.name.trim())) return refuse('Enter the name on each ID')
+  if (ids.some((g) => !/^\d{4}$/.test(g.last4))) return refuse('Enter exactly the last 4 digits of each ID')
+  const guestIds = [...data.guestIds]
+  for (const { name, idType, last4 } of ids)
+    guestIds.push({ id: newId('id', guestIds), bookingId, name: name.trim(), idType, last4 })
+  return done({ ...withBooking(data, { ...booking, status: 'Checked-in' }), guestIds })
+}
+
+export function checkOutRefusal(data: Data, bookingId: string): string | null {
+  const booking = bookingOf(data, bookingId)
+  const status = statusRefusal(booking.status, 'Checked-out')
+  if (status) return status
+  if (booking.checkOut > earlyCheckOut(data, booking))
+    return `This stay runs until ${shortDate(booking.checkOut)}. Choose “Leaving today” first`
+  const { balance, refundsWaiting } = billFor(data, booking)
+  if (balance > 0) return `${money(balance)} is still to be paid`
+  if (balance < 0)
+    return refundsWaiting
+      ? `${money(-balance)} must be returned first. A refund is waiting for the owner`
+      : `${money(-balance)} must be returned to the guest first`
+  return null
+}
+
+export function checkOut(data: Data, bookingId: string): Result {
+  const refusal = checkOutRefusal(data, bookingId)
+  if (refusal) return refuse(refusal)
+  const booking = bookingOf(data, bookingId)
+  return done(withClean(withBooking(data, { ...booking, status: 'Checked-out' }), booking.unitId, false))
+}
+
+/** Staff choose how much of the advance to return. The rest is kept as a cancellation charge. */
+export function cancelBooking(
+  data: Data,
+  bookingId: string,
+  status: 'Cancelled' | 'No-show',
+  refund: NewPayment,
+  role: Role,
+): Result {
+  const booking = bookingOf(data, bookingId)
+  const refusal = statusRefusal(booking.status, status)
+  if (refusal) return refuse(refusal)
+  if (status === 'No-show' && booking.checkIn > data.settings.demoDate)
+    return refuse(`The guest is not due until ${shortDate(booking.checkIn)}`)
+  const bill = billFor(data, booking)
+  if (bill.refundsWaiting) return refuse('A refund is already waiting for the owner. Decide that one first')
+  const paid = bill.received - bill.refunded
+  if (!Number.isSafeInteger(refund.amount) || refund.amount < 0) return refuse('Enter a refund of zero or more')
+  if (refund.amount > paid) return refuse(`The guest has paid ${money(paid)}, so no more than that can be returned`)
+
+  // Extras ordered in advance were never served, so they leave the bill.
+  const charges = data.charges.filter((c) => c.bookingId !== bookingId)
+  if (paid > refund.amount)
+    charges.push({
+      id: newId('c', data.charges),
+      bookingId,
+      date: data.settings.demoDate,
+      description: 'Cancellation charge',
+      amount: paid - refund.amount,
+      gstRate: 0, // Same assumption as the sample data, until the CA answers.
+    })
+  const cancelled = { ...withBooking(data, { ...booking, status }), charges }
+  return done(refund.amount ? withPayment(cancelled, bookingId, refund, refundKind(role)) : cancelled)
+}
+
+// ---------- Today ----------
+
+export function todaySummary(data: Data) {
+  const today = data.settings.demoDate
+  const { bookings, payments, units } = data
+  const staying = bookings.filter((b) => b.status === 'Checked-in')
+  const isToday = (p: Payment) => p.date === today
+  return {
+    // Anyone still expected or still here from an earlier day stays on the list until dealt with.
+    arrivals: bookings.filter((b) => b.status === 'Confirmed' && b.checkIn <= today),
+    departures: staying.filter((b) => b.checkOut <= today),
+    occupied: units.filter((u) => roomState(data, u.id) === 'Occupied').length,
+    outOfOrder: units.filter((u) => roomState(data, u.id) === 'Out of order').length,
+    units: units.length,
+    dues: staying
+      .map((booking) => ({ booking, balance: billFor(data, booking).balance }))
+      .filter((d) => d.balance > 0),
+    received: payments.filter((p) => p.kind === 'Received' && isToday(p)),
+    refunded: payments.filter((p) => p.kind === 'Refunded' && p.approval === 'Approved' && isToday(p)),
+    refundsWaiting: payments.filter((p) => p.kind === 'Refunded' && p.approval === 'Requested'),
+  }
+}
+
+/** Totals for the calendar month of the demo date. */
+export function monthRevenue(data: Data) {
+  const month = data.settings.demoDate.slice(0, 7)
+  const inMonth = data.payments.filter((p) => p.date.startsWith(month))
+  const stays = data.bookings.filter((b) => b.status === 'Checked-out' && b.checkOut.startsWith(month))
+  const sum = (list: Payment[]) => list.reduce((n, p) => n + p.amount, 0)
+  return {
+    received: sum(inMonth.filter((p) => p.kind === 'Received')),
+    refunded: sum(inMonth.filter((p) => p.kind === 'Refunded' && p.approval === 'Approved')),
+    stays: stays.length,
+    billed: stays.reduce((n, b) => n + billFor(data, b).total, 0),
+  }
+}
+
+// ---------- Stock ----------
+
+/** Always added up from the movements, never stored. */
+export const stockLeft = (data: Data, itemId: string) =>
+  data.stockMovements.filter((m) => m.itemId === itemId).reduce((n, m) => n + m.quantity, 0)
+
+/** `quantity` is what staff type, always positive. The reason decides whether it goes in or out. */
+export function recordStock(
+  data: Data,
+  itemId: string,
+  quantity: number,
+  reason: StockMovement['reason'],
+  role: Role,
+): Result {
+  if (reason !== 'Used' && !can(role, 'manage stock')) return ownerOnly('record stock in or damaged stock')
+  const item = data.stockItems.find((s) => s.id === itemId)
+  if (!item) return refuse('Choose an item')
+  if (!isPositive(quantity)) return refuse('Enter a whole number above zero')
+  const left = stockLeft(data, itemId)
+  if (reason !== 'Stock in' && quantity > left) return refuse(`Only ${left} ${item.unitOfMeasure} of ${item.name} left`)
+  const movement: StockMovement = {
+    id: newId('m', data.stockMovements),
+    itemId,
+    date: data.settings.demoDate,
+    quantity: reason === 'Stock in' ? quantity : -quantity,
+    reason,
+  }
+  return done({ ...data, stockMovements: [...data.stockMovements, movement] })
+}
+
+// ---------- Staff ----------
+
+/** Adds the person when `id` is empty, otherwise updates them. */
+export function saveStaff(data: Data, person: Staff, role: Role): Result {
+  if (!can(role, 'staff')) return ownerOnly('change the staff list')
+  const saved = { ...person, name: person.name.trim(), role: person.role.trim(), mobile: person.mobile.trim() }
+  if (!saved.name) return refuse('Enter a name')
+  if (!saved.role) return refuse('Enter a role')
+  if (!isMobile(saved.mobile)) return refuse('Enter a 10-digit mobile number')
+  const sameMobile = data.staff.find((s) => s.mobile === saved.mobile && s.id !== saved.id)
+  if (sameMobile) return refuse(`${sameMobile.name} already has this mobile number`)
+  if (!saved.id) return done({ ...data, staff: [...data.staff, { ...saved, id: newId('e', data.staff) }] })
+  return done({ ...data, staff: data.staff.map((s) => (s.id === saved.id ? saved : s)) })
+}
+
+export const attendanceToday = (data: Data, staffId: string): Attendance | undefined =>
+  data.attendance.find((a) => a.staffId === staffId && a.date === data.settings.demoDate)
+
+export function markAttendance(data: Data, staffId: string, present: boolean, role: Role): Result {
+  if (!can(role, 'staff')) return ownerOnly('mark attendance')
+  if (!data.staff.find((s) => s.id === staffId)?.active) return refuse('This person is not active')
+  const date = data.settings.demoDate
+  const others = data.attendance.filter((a) => !(a.staffId === staffId && a.date === date))
+  return done({ ...data, attendance: [...others, { staffId, date, present }] })
+}
+
+export function presentCount(data: Data) {
+  const active = data.staff.filter((s) => s.active)
+  return { present: active.filter((s) => attendanceToday(data, s.id)?.present).length, active: active.length }
+}
+
+// ---------- Settings ----------
+
+/** Saved bookings keep their price per night. New GST rates apply to every bill, open or closed. */
+export function saveSettings(data: Data, settings: Settings, roomTypes: RoomType[], role: Role): Result {
+  if (!can(role, 'settings')) return ownerOnly('change settings')
+  if (!settings.resortName.trim()) return refuse('Enter the resort name')
+  const rates = [settings.roomGstLow, settings.roomGstHigh, settings.discountLimit, ...settings.extras.map((e) => e.gstRate)]
+  if (!rates.every(isPercent)) return refuse('GST rates and the discount limit must be whole numbers from 0 to 100')
+  const prices = [
+    settings.roomGstLimit,
+    settings.extraBedPrice,
+    ...settings.extras.map((e) => e.price),
+    ...roomTypes.flatMap((t) => [t.roomOnlyPrice, t.withBreakfastPrice]),
+  ]
+  if (!prices.every(isPositive)) return refuse('Every price must be above zero')
+  if (!roomTypes.every((t) => isPositive(t.maxGuests))) return refuse('Maximum guests must be a whole number above zero')
+  return done({ ...data, settings: { ...settings, resortName: settings.resortName.trim() }, roomTypes })
+}
+
+export function addUnit(data: Data, id: string, roomTypeId: string, role: Role): Result {
+  if (!can(role, 'settings')) return ownerOnly('add a unit')
+  const unitId = id.trim().toUpperCase()
+  if (!unitId) return refuse('Enter the unit number')
+  if (data.units.some((u) => u.id === unitId)) return refuse(`${unitId} already exists`)
+  if (!data.roomTypes.some((t) => t.id === roomTypeId)) return refuse('Choose a room type')
+  return done({ ...data, units: [...data.units, { id: unitId, roomTypeId, clean: true }] })
+}
+
+export function removeUnit(data: Data, unitId: string, role: Role): Result {
+  if (!can(role, 'settings')) return ownerOnly('remove a unit')
+  if (data.bookings.some((b) => b.unitId === unitId) || data.repairBlocks.some((r) => r.unitId === unitId))
+    return refuse(`${unitId} has bookings or repairs on record, so it cannot be removed`)
+  return done({ ...data, units: data.units.filter((u) => u.id !== unitId) })
+}
