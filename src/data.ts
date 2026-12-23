@@ -15,7 +15,11 @@ const listeners = new Set<() => void>()
 function load(): State {
   try {
     const saved = localStorage.getItem(KEY)
-    return { data: saved ? JSON.parse(saved) : sampleData(deviceToday()), error: '' }
+    if (!saved) return { data: sampleData(deviceToday()), error: '' }
+    const data: Data = JSON.parse(saved)
+    // Saved on an earlier day: move on to today. Never back, or saved records could sit in the future.
+    if (data.settings.demoDate < deviceToday()) data.settings.demoDate = deviceToday()
+    return { data, error: '' }
   } catch {
     return { data: sampleData(deviceToday()), error: 'Saved data could not be read. Showing the starting data.' }
   }

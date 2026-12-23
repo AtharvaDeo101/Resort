@@ -6,7 +6,7 @@
     @apply inline-flex min-h-11 items-center justify-center rounded-md border border-stone-300 bg-white px-4 font-medium text-stone-800 hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-primary {
-    @apply border-teal-800 bg-teal-800 text-white hover:bg-teal-900;
+    @apply border-blue-800 bg-blue-800 text-white hover:bg-blue-900;
   }
   .field {
     @apply min-h-11 rounded-md border border-stone-400 bg-white px-3 text-base text-stone-900;
@@ -17,7 +17,23 @@
 }
 
 @layer base {
+  /* Anything scrolled to, or reached with Tab, stops below the pinned top bar. */
+  html {
+    scroll-padding-top: 5rem;
+  }
+  /* The whole page is zoomed out to 95%, except on phones, where buttons must stay 44px. */
+  @media (width >= 48rem) {
+    html {
+      font-size: 95%;
+      scroll-padding-top: 12rem;
+    }
+  }
+  @media (width >= 80rem) {
+    html {
+      scroll-padding-top: 9rem;
+    }
+  }
   :focus-visible {
-    @apply outline-2 outline-offset-2 outline-teal-700;
+    @apply outline-2 outline-offset-2 outline-blue-700;
   }
 }

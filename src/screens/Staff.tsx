@@ -97,7 +97,7 @@ function PersonPopup({ data, role, save, person, onClose }: ScreenProps & { pers
         <label className="flex min-h-11 items-center gap-3">
           <input
             type="checkbox"
-            className="size-5 accent-teal-800"
+            className="size-5 accent-blue-800"
             checked={form.active}
             onChange={(e) => setForm({ ...form, active: e.target.checked })}
           />

@@ -35,6 +35,16 @@ test('a change survives a refresh and Reset restores the starting data', async (
   assert.deepEqual((await open()).getState().data, start)
 })
 
+test('data saved on an earlier day opens on today, with its records kept', async () => {
+  const app = await open()
+  const start = structuredClone(app.getState().data)
+  app.save({ ...start, guests: start.guests.slice(1), settings: { ...start.settings, demoDate: addDays(deviceToday(), -2) } })
+  const { data } = (await open()).getState()
+  assert.equal(data.settings.demoDate, deviceToday())
+  assert.equal(data.guests.length, start.guests.length - 1)
+  app.reset()
+})
+
 test('a failed save changes nothing and says so', async () => {
   const app = await open()
   const before = app.getState().data

@@ -7,6 +7,7 @@ import {
   cancelBooking,
   changeStay,
   findClash,
+  heldUntil,
   money,
   nightsBetween,
   parseRupees,
@@ -19,8 +20,8 @@ import { Page } from '../ui.tsx'
 const DAYS = 14
 const row = 'grid grid-cols-[6rem_repeat(28,minmax(0,1fr))]'
 const look: Partial<Record<Booking['status'], string>> = {
-  Confirmed: 'border-teal-700 bg-teal-100 text-teal-950',
-  'Checked-in': 'border-teal-800 bg-teal-800 text-white',
+  Confirmed: 'border-blue-700 bg-blue-100 text-blue-950',
+  'Checked-in': 'border-blue-800 bg-blue-800 text-white',
   'Checked-out': 'border-stone-400 border-dashed bg-white text-stone-600',
 }
 const repairLook = 'border-stone-400 bg-stone-300 text-stone-900'
@@ -33,7 +34,7 @@ const drawn = (b: Booking) => b.status in look
 export default function Calendar({ data, role, params, go, save }: ScreenProps) {
   const today = data.settings.demoDate
   const linked = data.bookings.find((b) => b.id === params.booking)
-  // Counted from the demo date, so "Next day" moves the calendar along.
+  // Counted from the demo date, so the calendar moves along each day.
   const [offset, setOffset] = useState(linked ? nightsBetween(today, linked.checkIn) : 0)
   const [picked, setPicked] = useState(0)
   const [openId, setOpenId] = useState(linked?.id)
@@ -80,7 +81,7 @@ export default function Calendar({ data, role, params, go, save }: ScreenProps) 
         </button>
       </div>
 
-      <p role="status" className={notice && 'mb-3 rounded-md bg-teal-50 px-3 py-2 text-teal-950'}>
+      <p role="status" className={notice && 'mb-3 rounded-md bg-blue-50 px-3 py-2 text-blue-950'}>
         {notice}
       </p>
 
@@ -124,7 +125,7 @@ export default function Calendar({ data, role, params, go, save }: ScreenProps) 
                     // Out of the Tab order: 336 stops would bury the bookings, and New booking is in the menu.
                     tabIndex={-1}
                     aria-label={`Book ${u.id} from ${formatDate(d)}`}
-                    className={`${base} cursor-pointer text-teal-800 hover:bg-teal-50`}
+                    className={`${base} cursor-pointer text-blue-800 hover:bg-blue-50`}
                     style={style}
                     onClick={() => book(u.id, d)}
                   />
@@ -144,7 +145,7 @@ export default function Calendar({ data, role, params, go, save }: ScreenProps) 
                     key={b.id}
                     start={days[0]}
                     from={b.checkIn}
-                    to={b.checkOut}
+                    to={heldUntil(data, b)}
                     colours={look[b.status]!}
                     label={guestOf(data, b)?.name ?? b.id}
                     detail={`${b.id}, ${b.status}, ${shortDate(b.checkIn)} to ${shortDate(b.checkOut)}`}
@@ -163,7 +164,7 @@ export default function Calendar({ data, role, params, go, save }: ScreenProps) 
             <button
               key={d}
               aria-pressed={i === picked}
-              className="btn min-w-16 shrink-0 snap-start flex-col px-2 py-1 text-sm aria-pressed:border-teal-800 aria-pressed:bg-teal-800 aria-pressed:text-white"
+              className="btn min-w-16 shrink-0 snap-start flex-col px-2 py-1 text-sm aria-pressed:border-blue-800 aria-pressed:bg-blue-800 aria-pressed:text-white"
               onClick={() => setPicked(i)}
             >
               <span className="text-xs">{d === today ? 'Today' : weekday(d)}</span>
@@ -176,7 +177,7 @@ export default function Calendar({ data, role, params, go, save }: ScreenProps) 
           {data.units.map((u) => {
             const d = days[picked]
             const stays = data.bookings
-              .filter((b) => b.unitId === u.id && drawn(b) && b.checkIn <= d && b.checkOut >= d)
+              .filter((b) => b.unitId === u.id && drawn(b) && b.checkIn <= d && heldUntil(data, b) >= d)
               .sort((a, b) => a.checkIn.localeCompare(b.checkIn))
             const repair = data.repairBlocks.find((r) => r.unitId === u.id && r.from <= d && r.to > d)
             return (
@@ -199,7 +200,7 @@ export default function Calendar({ data, role, params, go, save }: ScreenProps) 
                   {repair && <p className={`flex min-h-11 items-center rounded-md border px-3 ${repairLook}`}>Repair: {repair.reason}</p>}
                   {canBook(u.id, d) && (
                     <button
-                      className="min-h-11 rounded-md px-3 text-left text-teal-900 hover:bg-teal-50"
+                      className="min-h-11 rounded-md px-3 text-left text-blue-900 hover:bg-blue-50"
                       onClick={() => book(u.id, d)}
                     >
                       Free: book
@@ -346,6 +347,7 @@ function Details({
           ['Guests', `${b.adults} adult${b.adults === 1 ? '' : 's'}${b.children ? `, ${b.children} child${b.children === 1 ? '' : 'ren'}` : ''}`],
           ['Plan', `${b.mealPlan}, ${money(b.pricePerNight)} a night before GST`],
           ['Paid', money(held)],
+          [bill.balance < 0 ? 'To return' : 'Balance', money(Math.abs(bill.balance))],
           ['Source', b.source],
         ].map(([name, value]) => (
           <div key={name} className="contents">

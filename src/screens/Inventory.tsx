@@ -44,7 +44,7 @@ export default function Inventory(props: ScreenProps) {
 function History({ movements }: { movements: StockMovement[] }) {
   return (
     <details>
-      <summary className="flex min-h-11 cursor-pointer items-center text-sm text-teal-800 underline">History</summary>
+      <summary className="flex min-h-11 cursor-pointer items-center text-sm text-blue-800 underline">History</summary>
       <ul className="max-w-sm pb-2 text-sm">
         {movements.toReversed().map((m) => (
           <li key={m.id} className="flex justify-between gap-3 py-1">

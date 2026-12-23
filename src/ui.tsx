@@ -5,7 +5,7 @@ import { type ComponentProps, type ReactNode, useEffect, useRef } from 'react'
 import type { RoomState } from './rules.ts'
 
 const buttonStyles = {
-  primary: 'bg-teal-800 text-white hover:bg-teal-900',
+  primary: 'bg-blue-800 text-white hover:bg-blue-900',
   secondary: 'border border-stone-300 bg-white text-stone-800 hover:bg-stone-100',
   danger: 'border border-red-300 bg-white text-red-700 hover:bg-red-50',
 }
@@ -18,7 +18,7 @@ export function Button({
   return (
     <button
       type="button"
-      className={`min-h-11 rounded-lg px-4 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:cursor-not-allowed disabled:border-transparent disabled:bg-stone-200 disabled:text-stone-500 ${buttonStyles[look]} ${className}`}
+      className={`min-h-11 rounded-lg px-4 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:cursor-not-allowed disabled:border-transparent disabled:bg-stone-200 disabled:text-stone-500 ${buttonStyles[look]} ${className}`}
       {...rest}
     />
   )
@@ -34,7 +34,7 @@ export function Field({ label, children }: { label: string; children: ReactNode 
 }
 
 const control =
-  'min-h-11 w-full min-w-0 rounded-lg border border-stone-300 bg-white px-3 text-base text-stone-900 focus-visible:outline-2 focus-visible:outline-teal-700'
+  'min-h-11 w-full min-w-0 rounded-lg border border-stone-300 bg-white px-3 text-base text-stone-900 focus-visible:outline-2 focus-visible:outline-blue-700'
 
 export const Input = (props: ComponentProps<'input'>) => <input className={control} {...props} />
 

@@ -89,6 +89,10 @@ const overlaps = (a: { from: ISODate; to: ISODate }, from: ISODate, to: ISODate)
 
 const isActive = (b: Booking) => b.status === 'Confirmed' || b.status === 'Checked-in'
 
+/** The day the unit is free again. A guest who should have left but has not still holds it tonight. */
+export const heldUntil = (data: Data, b: Booking): ISODate =>
+  b.status === 'Checked-in' && b.checkOut < data.settings.demoDate ? addDays(data.settings.demoDate, 1) : b.checkOut
+
 export function findClash(
   data: Data,
   unitId: string,
@@ -101,7 +105,7 @@ export function findClash(
       b.unitId === unitId &&
       b.id !== ignoreBookingId &&
       isActive(b) &&
-      overlaps({ from: b.checkIn, to: b.checkOut }, from, to),
+      overlaps({ from: b.checkIn, to: heldUntil(data, b) }, from, to),
   )
   if (booking) return { kind: 'booking', booking }
   const block = data.repairBlocks.find((r) => r.unitId === unitId && overlaps(r, from, to))
@@ -114,6 +118,8 @@ export function clashReason(data: Data, clash: Clash): string {
     return `${unitId} is blocked for repair (${reason}) from ${shortDate(from)} to ${shortDate(to)}`
   }
   const { id, unitId, guestId, checkIn, checkOut } = clash.booking
+  if (heldUntil(data, clash.booking) !== checkOut)
+    return `${unitId} is still occupied by ${guestName(data, guestId)} (${id}), who was due out on ${shortDate(checkOut)}`
   return `${unitId} is taken by ${guestName(data, guestId)} (${id}) from ${shortDate(checkIn)} to ${shortDate(checkOut)}`
 }
 
@@ -186,8 +192,11 @@ export function roomRefusal(data: Data, unitId: string): string | null {
       return `${unitId} is dirty. Mark it clean or swap the unit`
     case 'Out of order':
       return `${unitId} is out of order. Swap the unit`
-    case 'Occupied':
-      return `${unitId} is still occupied by ${guestName(data, occupant(data, unitId)!.guestId)}`
+    case 'Occupied': {
+      const { guestId, checkOut } = occupant(data, unitId)!
+      const late = checkOut < data.settings.demoDate
+      return `${unitId} is still occupied by ${guestName(data, guestId)}${late ? ', who was due out on' : ' until'} ${shortDate(checkOut)}`
+    }
   }
 }
 

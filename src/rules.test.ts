@@ -17,6 +17,7 @@ import {
   discountRefusal,
   endRepair,
   findClash,
+  clashReason,
   freeUnits,
   leaveEarly,
   markAttendance,
@@ -146,6 +147,16 @@ test('same-day turnover is allowed and a one-night overlap is refused', () => {
   assert.equal(findClash(d, '102', day(-3), day(-1)), null)
   assert.equal(findClash(d, '102', day(1), day(3))?.kind, 'booking')
   assert.equal(findClash(d, '102', day(-3), day(5))?.kind, 'booking')
+})
+
+test('a guest who has not left still holds the unit tonight', () => {
+  const late = sampleData(today)
+  late.settings.demoDate = day(1) // 101 was due out on day 0
+  const clash = findClash(late, '101', day(1), day(2))
+  assert.equal(clash?.kind, 'booking')
+  assert.match(clashReason(late, clash!), /101 is still occupied by Joseph Fernandes .* due out on 23 Dec/)
+  assert.ok(!freeUnits(late, day(1), day(2), 1).some((u) => u.id === '101'))
+  assert.equal(findClash(late, '101', day(2), day(3)), null)
 })
 
 test('repair blocks clash; cancelled, no-show and checked-out bookings do not', () => {
