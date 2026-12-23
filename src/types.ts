@@ -123,3 +123,28 @@ export type Data = {
   staff: Staff[]
   attendance: Attendance[]
 }
+
+export type Role = 'Owner' | 'Receptionist'
+
+export type ScreenName =
+  | 'today'
+  | 'calendar'
+  | 'new-booking'
+  | 'check-in'
+  | 'check-out'
+  | 'rooms'
+  | 'guests'
+  | 'inventory'
+  | 'staff'
+  | 'settings'
+
+/** What App.tsx gives every screen. */
+export type ScreenProps = {
+  data: Data
+  role: Role
+  /** From the address: #/check-out?booking=SR-1018 gives { booking: 'SR-1018' }. */
+  params: Record<string, string>
+  go: (screen: ScreenName, params?: Record<string, string>) => void
+  /** Returns false if the browser could not save; App.tsx shows the error. */
+  update: (change: (data: Data) => Data) => boolean
+}

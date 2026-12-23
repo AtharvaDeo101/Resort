@@ -1,3 +1,4 @@
+import { addDays } from './dates.ts'
 import type {
   Booking,
   BookingSource,
@@ -19,12 +20,6 @@ import type {
 // Everyone here is invented. Mobiles start with 5 because no real Indian mobile does.
 
 const rs = (rupees: number): Paise => rupees * 100
-
-export function addDays(date: ISODate, days: number): ISODate {
-  const d = new Date(`${date}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() + days)
-  return d.toISOString().slice(0, 10)
-}
 
 // PLACEHOLDER until the owner confirms: villa price, all breakfast prices, maximum guests,
 // which rooms are Deluxe, the extra-bed price and every extra except Bonfire.

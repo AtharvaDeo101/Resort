@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { addDays, sampleData } from './sample.ts'
+import { addDays } from './dates.ts'
+import { sampleData } from './sample.ts'
 
 // Month end, year end and a leap day, so relative dates are exercised.
 for (const today of ['2026-12-23', '2026-12-31', '2028-02-28']) {
