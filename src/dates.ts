@@ -23,3 +23,11 @@ export function formatDate(date: ISODate): string {
     timeZone: 'UTC',
   })
 }
+
+/** '2026-12-23' as '23 Dec'. */
+export function shortDate(date: ISODate): string {
+  return new Date(`${date}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+}
+
+/** Whole days from one date to another; negative if `to` is earlier. */
+export const daysBetween = (from: ISODate, to: ISODate) => (Date.parse(to) - Date.parse(from)) / 86_400_000
