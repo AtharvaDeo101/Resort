@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore, type ComponentType } from 'react'
-import { getState, loadRole, reset, saveRole, search, subscribe, update } from './data.ts'
-import { addDays, formatDate } from './dates.ts'
+import { getState, loadRole, reset, save, saveRole, search, subscribe } from './data.ts'
+import { formatDate } from './dates.ts'
+import { addDays, can } from './rules.ts'
 import Calendar from './screens/Calendar.tsx'
 import CheckIn from './screens/CheckIn.tsx'
 import CheckOut from './screens/CheckOut.tsx'
@@ -12,6 +13,7 @@ import Settings from './screens/Settings.tsx'
 import Staff from './screens/Staff.tsx'
 import Today from './screens/Today.tsx'
 import type { Data, Role, ScreenName, ScreenProps } from './types.ts'
+import { Page } from './ui.tsx'
 
 const screens: Record<ScreenName, { label: string; Screen: ComponentType<ScreenProps> }> = {
   today: { label: 'Today', Screen: Today },
@@ -27,15 +29,14 @@ const screens: Record<ScreenName, { label: string; Screen: ComponentType<ScreenP
 }
 const phoneBar: ScreenName[] = ['today', 'calendar', 'new-booking', 'rooms']
 
-// ponytail: use the permission check in rules.ts once B has written it.
-const canOpen = (name: ScreenName, role: Role) => role === 'Owner' || (name !== 'staff' && name !== 'settings')
+const canOpen = (name: ScreenName, role: Role) => (name !== 'staff' && name !== 'settings') || can(role, name)
 
 const link = (name: ScreenName, params: Record<string, string> = {}) => {
   const query = new URLSearchParams(params).toString()
   return `#/${name}${query && `?${query}`}`
 }
-const go: ScreenProps['go'] = (name, params) => {
-  location.hash = link(name, params)
+const go: ScreenProps['go'] = (name, details) => {
+  location.hash = link(name, typeof details === 'string' ? { booking: details } : details)
 }
 
 const onHashChange = (notify: () => void) => {
@@ -52,7 +53,8 @@ export default function App() {
   const allowed = (Object.keys(screens) as ScreenName[]).filter((name) => canOpen(name, role))
   const isMore = path === 'more'
   const current = allowed.find((name) => name === path) ?? 'today'
-  const { label, Screen } = screens[current]
+  const { Screen } = screens[current]
+  const params = Object.fromEntries(new URLSearchParams(query))
 
   // Braces matter: newer browsers return a promise here, which React would treat as a clean-up.
   useEffect(() => {
@@ -69,7 +71,7 @@ export default function App() {
         <button
           className="btn shrink-0 px-3"
           onClick={() =>
-            update((d) => ({ ...d, settings: { ...d.settings, demoDate: addDays(d.settings.demoDate, 1) } }))
+            save({ ...data, settings: { ...data.settings, demoDate: addDays(data.settings.demoDate, 1) } })
           }
         >
           Next day
@@ -122,29 +124,31 @@ export default function App() {
           ))}
         </nav>
 
-        <main className="min-w-0 flex-1 p-4 pb-24 md:pb-4 print:p-0">
-          <h1 className="mb-4 text-2xl font-semibold print:hidden">{isMore ? 'More' : label}</h1>
+        <main className="min-w-0 flex-1 pb-20 md:pb-0">
           {isMore ? (
-            <ul className="card divide-y divide-stone-200 py-0">
-              {allowed
-                .filter((name) => !phoneBar.includes(name))
-                .map((name) => (
-                  <li key={name}>
-                    <a href={link(name)} className="flex min-h-12 items-center">
-                      {screens[name].label}
-                    </a>
-                  </li>
-                ))}
-            </ul>
+            <Page title="More">
+              <ul className="card divide-y divide-stone-200 py-0">
+                {allowed
+                  .filter((name) => !phoneBar.includes(name))
+                  .map((name) => (
+                    <li key={name}>
+                      <a href={link(name)} className="flex min-h-12 items-center">
+                        {screens[name].label}
+                      </a>
+                    </li>
+                  ))}
+              </ul>
+            </Page>
           ) : (
             // The key gives each address a fresh screen, so an old form never shows for a new link.
             <Screen
               key={hash}
               data={data}
               role={role}
-              params={Object.fromEntries(new URLSearchParams(query))}
+              params={params}
+              bookingId={params.booking}
               go={go}
-              update={update}
+              save={save}
             />
           )}
         </main>

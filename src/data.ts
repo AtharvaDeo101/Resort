@@ -26,7 +26,8 @@ function setState(next: State) {
   listeners.forEach((notify) => notify())
 }
 
-function save(data: Data): boolean {
+/** Returns false, with nothing changed, if the browser could not save. */
+export function save(data: Data): boolean {
   try {
     localStorage.setItem(KEY, JSON.stringify(data))
   } catch {
@@ -43,12 +44,6 @@ export function subscribe(notify: () => void) {
   listeners.add(notify)
   return () => void listeners.delete(notify)
 }
-
-/**
- * Save a change. `change` must return a new object and leave the old one untouched.
- * Returns false, with nothing changed, if the browser could not save.
- */
-export const update = (change: (data: Data) => Data): boolean => save(change(state.data))
 
 /** Back to the starting data, dated from today. */
 export const reset = (): boolean => save(sampleData(deviceToday()))

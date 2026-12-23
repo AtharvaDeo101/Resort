@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { addDays } from './dates.ts'
+import { addDays } from './rules.ts'
 import { sampleData } from './sample.ts'
 
 // Month end, year end and a leap day, so relative dates are exercised.

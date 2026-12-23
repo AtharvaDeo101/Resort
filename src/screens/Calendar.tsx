@@ -1,7 +1,20 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { amountHeld, changeBooking, endBooking, findClash, rupees, type Result } from '../calendar.ts'
-import { addDays, daysBetween, formatDate, shortDate } from '../dates.ts'
+import { formatDate } from '../dates.ts'
+import {
+  addDays,
+  billFor,
+  can,
+  cancelBooking,
+  changeStay,
+  findClash,
+  money,
+  nightsBetween,
+  parseRupees,
+  type Result,
+  shortDate,
+} from '../rules.ts'
 import type { Booking, Data, ISODate, PaymentMode, ScreenProps } from '../types.ts'
+import { Page } from '../ui.tsx'
 
 const DAYS = 14
 const row = 'grid grid-cols-[6rem_repeat(28,minmax(0,1fr))]'
@@ -17,11 +30,11 @@ const guestOf = (data: Data, b: Booking) => data.guests.find((g) => g.id === b.g
 /** Cancelled and no-show bookings hold no unit, so they are not drawn. */
 const drawn = (b: Booking) => b.status in look
 
-export default function Calendar({ data, role, params, go, update }: ScreenProps) {
+export default function Calendar({ data, role, params, go, save }: ScreenProps) {
   const today = data.settings.demoDate
   const linked = data.bookings.find((b) => b.id === params.booking)
   // Counted from the demo date, so "Next day" moves the calendar along.
-  const [offset, setOffset] = useState(linked ? daysBetween(today, linked.checkIn) : 0)
+  const [offset, setOffset] = useState(linked ? nightsBetween(today, linked.checkIn) : 0)
   const [picked, setPicked] = useState(0)
   const [openId, setOpenId] = useState(linked?.id)
   const [notice, setNotice] = useState('')
@@ -34,10 +47,10 @@ export default function Calendar({ data, role, params, go, update }: ScreenProps
   }
   const book = (unit: string, date: ISODate) => go('new-booking', { unit, date })
   const canBook = (unitId: string, date: ISODate) =>
-    date >= today && !findClash(data, { unitId, checkIn: date, checkOut: addDays(date, 1) })
+    date >= today && !findClash(data, unitId, date, addDays(date, 1))
 
   return (
-    <>
+    <Page title="Calendar">
       <div className="mb-3 flex items-center gap-2">
         <button className="btn px-3" aria-label="Previous week" onClick={() => setOffset(offset - 7)}>
           ‹
@@ -52,7 +65,7 @@ export default function Calendar({ data, role, params, go, update }: ScreenProps
           value={days[0]}
           onChange={(e) => {
             if (!e.target.value) return
-            setOffset(daysBetween(today, e.target.value))
+            setOffset(nightsBetween(today, e.target.value))
             setPicked(0)
           }}
         />
@@ -208,15 +221,15 @@ export default function Calendar({ data, role, params, go, update }: ScreenProps
           go={go}
           onClose={() => setOpenId(undefined)}
           save={(result, done) => {
-            if ('refused' in result) return result.refused
-            if (!update(() => result.data)) return 'Not saved. This browser refused to store the change.'
+            if (!result.ok) return result.reason
+            if (!save(result.data)) return 'Not saved. This browser refused to store the change.'
             setNotice(done)
             setOpenId(undefined)
             return ''
           }}
         />
       )}
-    </>
+    </Page>
   )
 }
 
@@ -230,8 +243,8 @@ function Bar(props: {
   onClick?: () => void
 }) {
   // Two columns per day; +1 puts both ends at midday.
-  const from = daysBetween(props.start, props.from) * 2 + 1
-  const to = daysBetween(props.start, props.to) * 2 + 1
+  const from = nightsBetween(props.start, props.from) * 2 + 1
+  const to = nightsBetween(props.start, props.to) * 2 + 1
   if (to <= 0 || from >= DAYS * 2) return null
   const text = props.detail ? `${props.label}, ${props.detail}` : props.label
   const shared = {
@@ -277,17 +290,19 @@ function Details({
   const guest = guestOf(data, b)
   const typeOf = (unitId: string) =>
     data.roomTypes.find((t) => t.id === data.units.find((u) => u.id === unitId)?.roomTypeId)
-  const held = amountHeld(data, b.id)
+  const bill = billFor(data, b)
+  const held = bill.received - bill.refunded
   const today = data.settings.demoDate
-  const nights = daysBetween(b.checkIn, b.checkOut)
+  const nights = nightsBetween(b.checkIn, b.checkOut)
   const changed = next.unitId !== b.unitId || next.checkIn !== b.checkIn || next.checkOut !== b.checkOut
-  const keep = held - Math.round(Number(refund) * 100)
+  const amount = held > 0 ? parseRupees(refund) : 0
+  const stillHere = b.status === 'Checked-in' && next.checkIn < today ? today : next.checkIn
 
   const submitChange = (e: FormEvent) => {
     e.preventDefault()
     setProblem(
       save(
-        changeBooking(data, b.id, next),
+        changeStay(data, b.id, next),
         `${b.id} saved: ${next.unitId}, ${shortDate(next.checkIn)} to ${shortDate(next.checkOut)}.`,
       ),
     )
@@ -295,10 +310,10 @@ function Details({
   const submitEnd = (e: FormEvent) => {
     e.preventDefault()
     if (!ending) return
-    const amount = held > 0 ? (refund.trim() === '' ? NaN : Math.round(Number(refund) * 100)) : 0
-    const refundNote = amount > 0 ? ` Refund of ${rupees(amount)} ${role === 'Owner' ? 'approved' : 'sent to the owner for approval'}.` : ''
+    if (amount === null) return setProblem('Enter the refund in rupees, or 0 for none')
+    const refundNote = amount > 0 ? ` Refund of ${money(amount)} ${can(role, 'approve refunds') ? 'approved' : 'sent to the owner for approval'}.` : ''
     setProblem(
-      save(endBooking(data, b.id, ending, { amount, mode }, role), `${b.id} marked ${ending.toLowerCase()}.${refundNote}`),
+      save(cancelBooking(data, b.id, ending, { amount, mode, reference: '' }, role), `${b.id} marked ${ending.toLowerCase()}.${refundNote}`),
     )
   }
 
@@ -329,8 +344,8 @@ function Details({
           ['Unit', `${b.unitId}, ${typeOf(b.unitId)?.name}`],
           ['Stay', `${shortDate(b.checkIn)} to ${shortDate(b.checkOut)}, ${nights} night${nights === 1 ? '' : 's'}`],
           ['Guests', `${b.adults} adult${b.adults === 1 ? '' : 's'}${b.children ? `, ${b.children} child${b.children === 1 ? '' : 'ren'}` : ''}`],
-          ['Plan', `${b.mealPlan}, ${rupees(b.pricePerNight)} a night before GST`],
-          ['Paid', rupees(held)],
+          ['Plan', `${b.mealPlan}, ${money(b.pricePerNight)} a night before GST`],
+          ['Paid', money(held)],
           ['Source', b.source],
         ].map(([name, value]) => (
           <div key={name} className="contents">
@@ -386,13 +401,13 @@ function Details({
               {data.units.map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.id}, {typeOf(u.id)?.name}
-                  {findClash(data, { ...next, unitId: u.id }, b.id) ? ' (not free)' : ''}
+                  {findClash(data, u.id, stillHere, next.checkOut, b.id) ? ' (not free)' : ''}
                 </option>
               ))}
             </select>
           </label>
           {typeOf(next.unitId) !== typeOf(b.unitId) && (
-            <p className="col-span-2 text-sm">The agreed price stays at {rupees(b.pricePerNight)} a night.</p>
+            <p className="col-span-2 text-sm">The agreed price stays at {money(b.pricePerNight)} a night.</p>
           )}
           <button className="btn btn-primary col-span-2" disabled={!changed}>
             Save changes
@@ -443,9 +458,9 @@ function Details({
                 </label>
               </div>
               <p className="text-sm">
-                {rupees(held)} paid.
-                {refund !== '' && keep >= 0 && ` ${rupees(keep)} will be kept as a cancellation charge.`}
-                {role === 'Receptionist' && ' The owner must approve any refund.'}
+                {money(held)} paid.
+                {amount !== null && amount <= held && ` ${money(held - amount)} will be kept as a cancellation charge.`}
+                {!can(role, 'approve refunds') && ' The owner must approve any refund.'}
               </p>
             </>
           )}

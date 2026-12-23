@@ -1,3 +1,9 @@
+import { Card, Page } from '../ui.tsx'
+
 export default function Guests() {
-  return <p className="card">Guests is not built yet.</p>
+  return (
+    <Page title="Guests">
+      <Card>This screen is not built yet.</Card>
+    </Page>
+  )
 }

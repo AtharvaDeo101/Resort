@@ -142,9 +142,12 @@ export type ScreenName =
 export type ScreenProps = {
   data: Data
   role: Role
-  /** From the address: #/check-out?booking=SR-1018 gives { booking: 'SR-1018' }. */
+  /** From the address: #/new-booking?unit=C1 gives { unit: 'C1' }. */
   params: Record<string, string>
-  go: (screen: ScreenName, params?: Record<string, string>) => void
+  /** The booking in the address, the same as params.booking. */
+  bookingId?: string
+  /** Opens a screen, with a booking number or other details where the screen needs them. */
+  go: (screen: ScreenName, details?: string | Record<string, string>) => void
   /** Returns false if the browser could not save; App.tsx shows the error. */
-  update: (change: (data: Data) => Data) => boolean
+  save: (next: Data) => boolean
 }

@@ -1,3 +1,9 @@
+import { Card, Page } from '../ui.tsx'
+
 export default function NewBooking() {
-  return <p className="card">New booking is not built yet.</p>
+  return (
+    <Page title="New booking">
+      <Card>This screen is not built yet.</Card>
+    </Page>
+  )
 }

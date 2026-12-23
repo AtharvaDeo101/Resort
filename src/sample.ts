@@ -1,4 +1,4 @@
-import { addDays } from './dates.ts'
+import { addDays, calculateBill } from './rules.ts'
 import type {
   Booking,
   BookingSource,
@@ -159,19 +159,6 @@ const companions = ['Asha', 'Rahul', 'Sunita', 'Amit', 'Leela', 'Varun', 'Geeta'
 const idTypes: IdType[] = ['Aadhaar', 'Driving licence', 'Passport', 'Voter ID']
 const modes: PaymentMode[] = ['UPI', 'Cash', 'Card', 'Bank']
 
-// ponytail: copy of the bill rule, only to settle sample bills. Use B's bill function once rules.ts exists.
-function billTotal(b: Booking, charges: Charge[], s: Settings): Paise {
-  const perNight = b.pricePerNight - b.discountPerNight + b.extraBedPerNight
-  const nights = (Date.parse(b.checkOut) - Date.parse(b.checkIn)) / 86_400_000
-  const room = perNight * nights
-  const rate = perNight <= s.roomGstLimit ? s.roomGstLow : s.roomGstHigh
-  const withExtras = charges.reduce(
-    (sum, c) => sum + c.amount + (c.amount * c.gstRate) / 100,
-    room + (room * rate) / 100,
-  )
-  return Math.round(withExtras / 100) * 100
-}
-
 // opening quantity, then what was used or damaged since
 const stockList: [name: string, unit: string, low: number, opening: number, used: number, damaged?: number][] = [
   ['Bath towels', 'pieces', 30, 80, 12, 3],
@@ -274,7 +261,7 @@ export function sampleData(today: ISODate): Data {
         id: `p${i + 1}`,
         bookingId: booking.id,
         date: day(paidOn),
-        amount: r.paid === 'full' ? billTotal(booking, ownCharges, settings) : rs(r.paid),
+        amount: r.paid === 'full' ? calculateBill(booking, ownCharges, [], settings).total : rs(r.paid),
         mode,
         reference: mode === 'Cash' ? '' : `DEMO${5001 + i}`,
         kind: 'Received',

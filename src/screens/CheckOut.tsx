@@ -1,3 +1,381 @@
-export default function CheckOut() {
-  return <p className="card">Check-out is not built yet.</p>
+import { type FormEvent, useState } from 'react'
+import { createPortal } from 'react-dom'
+import {
+  addCharge,
+  addDays,
+  addPayment,
+  type Bill,
+  billFor,
+  changeStay,
+  checkOut,
+  checkOutRefusal,
+  earlyCheckOut,
+  freeUnits,
+  guestName,
+  leaveEarly,
+  money,
+  nightsBetween,
+  parseRupees,
+  refundDue,
+  requestRefund,
+  roomState,
+  roomTypeOf,
+  shortDate,
+} from '../rules.ts'
+import type { Booking, Data, Paise, PaymentMode } from '../types.ts'
+import { Button, Card, ErrorNote, Field, Input, Page, Select } from '../ui.tsx'
+import { type ScreenProps, useAction } from './props.ts'
+
+const modes: PaymentMode[] = ['Cash', 'UPI', 'Card', 'Bank']
+
+export default function CheckOut({ bookingId, ...props }: ScreenProps & { bookingId?: string }) {
+  const booking = props.data.bookings.find((b) => b.id === bookingId)
+  return booking ? <BillPage key={booking.id} {...props} booking={booking} /> : <InHouse {...props} />
+}
+
+function InHouse({ data, go }: ScreenProps) {
+  const today = data.settings.demoDate
+  const staying = data.bookings
+    .filter((b) => b.status === 'Checked-in')
+    .toSorted((a, b) => a.checkOut.localeCompare(b.checkOut))
+  return (
+    <Page title="Check-out">
+      <Card title="Guests in the house" aside={`${staying.length} units`}>
+        {staying.length === 0 && <p>No guests are checked in.</p>}
+        <ul className="divide-y divide-stone-200">
+          {staying.map((b) => {
+            const { balance } = billFor(data, b)
+            return (
+              <li key={b.id}>
+                <button
+                  type="button"
+                  onClick={() => go('check-out', b.id)}
+                  className="flex min-h-14 w-full items-center gap-3 py-2 text-left hover:bg-stone-50"
+                >
+                  <span className="w-10 font-semibold">{b.unitId}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium text-stone-900">{guestName(data, b.guestId)}</span>
+                    <span className="text-sm text-stone-600">
+                      {b.checkOut > today ? `Until ${shortDate(b.checkOut)}` : 'Leaving today'}
+                    </span>
+                  </span>
+                  <Balance amount={balance} />
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      </Card>
+    </Page>
+  )
+}
+
+function Balance({ amount }: { amount: Paise }) {
+  if (amount === 0) return <span className="text-emerald-800">Paid</span>
+  return (
+    <span className={`font-semibold tabular-nums ${amount > 0 ? 'text-red-800' : 'text-amber-800'}`}>
+      {amount > 0 ? `${money(amount)} due` : `${money(-amount)} to return`}
+    </span>
+  )
+}
+
+function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Booking }) {
+  const out = useAction(save)
+  const bill = billFor(data, booking)
+  const refusal = checkOutRefusal(data, booking.id)
+  const staying = booking.status === 'Checked-in'
+  const open = staying || booking.status === 'Confirmed'
+
+  return (
+    <Page
+      title={`${booking.unitId}, ${guestName(data, booking.guestId)}`}
+      aside={<Button onClick={() => go('check-out')}>All guests</Button>}
+    >
+      <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
+        <Card title={`Bill for ${booking.id}`} aside={booking.status}>
+          <BillLines data={data} booking={booking} bill={bill} />
+          <Button className="mt-4 w-full" onClick={() => window.print()}>
+            Print bill
+          </Button>
+        </Card>
+
+        <div className="space-y-4">
+          {staying && (
+            <Card>
+              <Button
+                look="primary"
+                className="w-full"
+                disabled={refusal !== null}
+                onClick={() => out.run(checkOut(data, booking.id))}
+              >
+                {bill.balance > 0 ? `Check out: ${money(bill.balance)} due` : 'Check out'}
+              </Button>
+              {refusal && <p className="mt-2 text-sm text-stone-700">{refusal}</p>}
+              <ErrorNote>{out.error}</ErrorNote>
+            </Card>
+          )}
+          {booking.status === 'Checked-out' && (
+            <Card>
+              Checked out. {booking.unitId} is {roomState(data, booking.unitId).toLowerCase()} now.
+            </Card>
+          )}
+          {refundDue(bill) > 0 && (
+            <MoneyForm
+              key={`refund-${bill.balance}`}
+              title={role === 'Owner' ? 'Return money' : 'Request a refund'}
+              button={role === 'Owner' ? 'Record refund' : 'Send to owner'}
+              start={refundDue(bill)}
+              onSave={(p) => requestRefund(data, booking.id, p, role)}
+              save={save}
+            />
+          )}
+          {open && (
+            <MoneyForm
+              key={`payment-${data.payments.length}-${bill.balance}`}
+              title="Record a payment"
+              button="Add payment"
+              start={Math.max(0, bill.balance)}
+              onSave={(p) => addPayment(data, booking.id, p)}
+              save={save}
+            />
+          )}
+          {open && <ChargeForm key={`charge-${data.charges.length}`} data={data} booking={booking} save={save} />}
+          {staying && <StayForm key={`${booking.unitId}-${booking.checkOut}`} data={data} booking={booking} save={save} />}
+        </div>
+      </div>
+      <PrintedBill data={data} booking={booking} bill={bill} />
+    </Page>
+  )
+}
+
+function Line({ label, amount, strong }: { label: string; amount: Paise; strong?: boolean }) {
+  return (
+    <div className={`flex justify-between gap-4 py-1.5 ${strong ? 'font-semibold text-stone-900' : ''}`}>
+      <dt className="min-w-0">{label}</dt>
+      <dd className="shrink-0 tabular-nums">{money(amount)}</dd>
+    </div>
+  )
+}
+
+function BillLines({ data, booking, bill }: { data: Data; booking: Booking; bill: Bill }) {
+  const payments = data.payments.filter((p) => p.bookingId === booking.id)
+  const nights = `${bill.nights} ${bill.nights === 1 ? 'night' : 'nights'}`
+  return (
+    <dl className="divide-y divide-stone-200">
+      {bill.nights > 0 && (
+        <div className="pb-1">
+          <Line
+            label={`${roomTypeOf(data, booking.unitId).name}, ${booking.mealPlan.toLowerCase()}, ${nights} at ${money(booking.pricePerNight)}`}
+            amount={bill.room}
+          />
+          {bill.discount > 0 && <Line label="Discount" amount={-bill.discount} />}
+          {bill.extraBed > 0 && <Line label="Extra bed" amount={bill.extraBed} />}
+          <Line label={`GST on room (${bill.roomGstRate}%)`} amount={bill.roomGst} />
+        </div>
+      )}
+      {bill.extras.length > 0 && (
+        <div className="py-1">
+          {bill.extras.map((e) => (
+            <div key={e.id}>
+              <Line label={`${e.description}, ${shortDate(e.date)}`} amount={e.amount} />
+              {e.gst > 0 && <Line label={`GST on ${e.description.toLowerCase()} (${e.gstRate}%)`} amount={e.gst} />}
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="py-1">
+        {bill.rounding !== 0 && <Line label="Rounding" amount={bill.rounding} />}
+        <Line label="Total" amount={bill.total} strong />
+        <p className="pb-1.5 text-sm text-stone-600">
+          Includes CGST {money(bill.cgst)} and SGST {money(bill.sgst)}
+        </p>
+      </div>
+      <div className="pt-1">
+        {payments.map((p) => {
+          const how = [p.mode, p.reference, shortDate(p.date)].filter(Boolean).join(', ')
+          if (p.kind === 'Received') return <Line key={p.id} label={`Paid: ${how}`} amount={-p.amount} />
+          if (p.approval === 'Approved') return <Line key={p.id} label={`Returned: ${how}`} amount={p.amount} />
+          return (
+            <p key={p.id} className="py-1.5 text-stone-600 print:hidden">
+              Refund of {money(p.amount)} {p.approval === 'Requested' ? 'is waiting for the owner' : 'was rejected'}
+            </p>
+          )
+        })}
+        <Line label={bill.balance < 0 ? 'To return to guest' : 'Balance due'} amount={Math.abs(bill.balance)} strong />
+      </div>
+    </dl>
+  )
+}
+
+/** Sits outside the app, so printing shows only the bill whatever screen is around it. */
+function PrintedBill(props: { data: Data; booking: Booking; bill: Bill }) {
+  const { data, booking } = props
+  return createPortal(
+    <div className="hidden text-sm text-black print:block">
+      <style>{'@page { size: A4; margin: 15mm } @media print { #root { display: none } }'}</style>
+      <p className="mb-4 border-2 border-black py-2 text-center font-bold">DEMO, NOT A TAX INVOICE</p>
+      <h1 className="text-xl font-bold">{data.settings.resortName}</h1>
+      <p className="mt-2">
+        Booking {booking.id}, unit {booking.unitId}
+      </p>
+      <p>{guestName(data, booking.guestId)}</p>
+      <p className="mb-4">
+        {shortDate(booking.checkIn)} to {shortDate(booking.checkOut)}, {booking.adults} adults, {booking.children} children
+      </p>
+      <BillLines {...props} />
+    </div>,
+    document.body,
+  )
+}
+
+type MoneyFormProps = {
+  title: string
+  button: string
+  start: Paise
+  onSave: (p: { amount: Paise; mode: PaymentMode; reference: string }) => ReturnType<typeof addPayment>
+  save: (next: Data) => void
+}
+
+function MoneyForm({ title, button, start, onSave, save }: MoneyFormProps) {
+  const action = useAction(save)
+  const [amount, setAmount] = useState(start ? String(start / 100) : '')
+  const [mode, setMode] = useState<PaymentMode>('Cash')
+  const [reference, setReference] = useState('')
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    const paise = parseRupees(amount)
+    if (paise === null) return action.setError('Enter the amount in rupees')
+    action.run(onSave({ amount: paise, mode, reference }))
+  }
+  return (
+    <Card title={title}>
+      <form onSubmit={submit} className="space-y-3">
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Amount (₹)">
+            <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          </Field>
+          <Field label="Mode">
+            <Select options={modes} value={mode} onChange={(e) => setMode(e.target.value as PaymentMode)} />
+          </Field>
+        </div>
+        {mode !== 'Cash' && (
+          <Field label="Reference (optional)">
+            <Input value={reference} onChange={(e) => setReference(e.target.value)} />
+          </Field>
+        )}
+        <ErrorNote>{action.error}</ErrorNote>
+        <Button type="submit" className="w-full">
+          {button}
+        </Button>
+      </form>
+    </Card>
+  )
+}
+
+const other = 'Other'
+
+function ChargeForm({ data, booking, save }: { data: Data; booking: Booking; save: (next: Data) => void }) {
+  const { extras } = data.settings
+  const action = useAction(save)
+  const [picked, setPicked] = useState(extras[0]?.name ?? other)
+  const [name, setName] = useState('')
+  const [amount, setAmount] = useState(extras[0] ? String(extras[0].price / 100) : '')
+  const extra = extras.find((e) => e.name === picked)
+
+  const pick = (next: string) => {
+    setPicked(next)
+    const found = extras.find((e) => e.name === next)
+    setAmount(found ? String(found.price / 100) : '')
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    const paise = parseRupees(amount)
+    if (paise === null) return action.setError('Enter the amount in rupees')
+    // The plan assumes 18% for extras that are not on the list.
+    action.run(addCharge(data, booking.id, { description: extra?.name ?? name, amount: paise, gstRate: extra?.gstRate ?? 18 }))
+  }
+  return (
+    <Card title="Add a charge">
+      <form onSubmit={submit} className="space-y-3">
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Charge">
+            <Select options={[...extras.map((e) => e.name), other]} value={picked} onChange={(e) => pick(e.target.value)} />
+          </Field>
+          <Field label="Amount before GST (₹)">
+            <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          </Field>
+        </div>
+        {!extra && (
+          <Field label="What is it for?">
+            <Input value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+        )}
+        <p className="text-sm text-stone-600">{extra?.gstRate ?? 18}% GST is added.</p>
+        <ErrorNote>{action.error}</ErrorNote>
+        <Button type="submit" className="w-full">
+          Add charge
+        </Button>
+      </form>
+    </Card>
+  )
+}
+
+function StayForm({ data, booking, save }: { data: Data; booking: Booking; save: (next: Data) => void }) {
+  const action = useAction(save)
+  const today = data.settings.demoDate
+  const [until, setUntil] = useState(addDays(booking.checkOut > today ? booking.checkOut : today, 1))
+  // Set only after the guest's own unit was refused for the longer stay.
+  const [offered, setOffered] = useState<string[]>([])
+
+  const early = earlyCheckOut(data, booking)
+  const earlyNights = nightsBetween(booking.checkIn, early)
+
+  const extend = () => {
+    if (until <= booking.checkOut) return action.setError(`Choose a date after ${shortDate(booking.checkOut)}`)
+    if (action.run(changeStay(data, booking.id, { checkOut: until }))) return
+    const units = freeUnits(data, today, until, booking.adults + booking.children, booking.id)
+    setOffered(units.filter((u) => u.id !== booking.unitId && roomState(data, u.id) === 'Clean').map((u) => u.id))
+  }
+
+  return (
+    <Card title="Change the stay" aside={`Until ${shortDate(booking.checkOut)}`}>
+      <div className="space-y-3">
+        {booking.checkOut > early && (
+          <Button className="w-full" onClick={() => action.run(leaveEarly(data, booking.id))}>
+            Leaving today: charge {earlyNights} {earlyNights === 1 ? 'night' : 'nights'}
+          </Button>
+        )}
+        <div className="flex items-end gap-3">
+          <div className="min-w-0 flex-1">
+            <Field label="Staying until">
+              <Input
+                type="date"
+                min={addDays(booking.checkOut, 1)}
+                value={until}
+                onChange={(e) => {
+                  setUntil(e.target.value)
+                  setOffered([])
+                  action.setError('')
+                }}
+              />
+            </Field>
+          </div>
+          <Button onClick={extend}>Extend</Button>
+        </div>
+        <ErrorNote>{action.error}</ErrorNote>
+        {offered.length > 0 && (
+          <div>
+            <p className="mb-2">Move to a free unit until {shortDate(until)}, at the same price per night:</p>
+            <div className="flex flex-wrap gap-2">
+              {offered.map((unitId) => (
+                <Button key={unitId} onClick={() => action.run(changeStay(data, booking.id, { unitId, checkOut: until }))}>
+                  {unitId}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </Card>
+  )
 }

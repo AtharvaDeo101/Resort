@@ -1,3 +1,9 @@
+import { Card, Page } from '../ui.tsx'
+
 export default function CheckIn() {
-  return <p className="card">Check-in is not built yet.</p>
+  return (
+    <Page title="Check-in">
+      <Card>This screen is not built yet.</Card>
+    </Page>
+  )
 }

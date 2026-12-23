@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { addDays, deviceToday } from './dates.ts'
+import { deviceToday } from './dates.ts'
+import { addDays } from './rules.ts'
 
 const store = new Map<string, string>()
 let full = false
@@ -24,7 +25,7 @@ test('a change survives a refresh and Reset restores the starting data', async (
   const start = structuredClone(first.getState().data)
   let told = 0
   first.subscribe(() => told++)
-  assert.ok(first.update((d) => ({ ...d, settings: { ...d.settings, demoDate: addDays(d.settings.demoDate, 1) } })))
+  assert.ok(first.save({ ...start, settings: { ...start.settings, demoDate: addDays(start.settings.demoDate, 1) } }))
   assert.equal(told, 1)
 
   const second = await open()
@@ -38,11 +39,11 @@ test('a failed save changes nothing and says so', async () => {
   const app = await open()
   const before = app.getState().data
   full = true
-  assert.equal(app.update((d) => ({ ...d, guests: [] })), false)
+  assert.equal(app.save({ ...before, guests: [] }), false)
   full = false
   assert.equal(app.getState().data, before)
   assert.match(app.getState().error, /Not saved/)
-  assert.ok(app.update((d) => d))
+  assert.ok(app.save(before))
   assert.equal(app.getState().error, '')
 })
 
