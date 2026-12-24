@@ -47,6 +47,20 @@ export function dayFacts(data: Data, bookings: Booking[], date: ISODate) {
   }
 }
 
+/**
+ * Rooms guests slept in each night, for whole weeks up to today. Today counts everyone in the house now, as the Today
+ * screen does. Only guests who really came count, so no-shows and arrivals still to come are left out.
+ */
+export function roomsInUse(data: Data, weeks: number): { date: ISODate; rooms: number }[] {
+  const today = data.settings.demoDate
+  const start = addDays(weekStart(today), -7 * (weeks - 1))
+  const came = data.bookings.filter((b) => b.status === 'Checked-in' || b.status === 'Checked-out')
+  return daysFrom(start, nightsBetween(start, today) + 1).map((date) => ({
+    date,
+    rooms: came.filter((b) => b.checkIn <= date && (b.status === 'Checked-in' || date < b.checkOut)).length,
+  }))
+}
+
 /** Bookings under the day they arrive or leave, earliest first. Anyone late is under today, so nobody is missed. */
 export function byDay(bookings: Booking[], end: 'checkIn' | 'checkOut', today: ISODate): [ISODate, Booking[]][] {
   const days = new Map<ISODate, Booking[]>()

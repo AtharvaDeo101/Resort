@@ -1,4 +1,9 @@
 import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react'
+import TeamSelector from '@/components/kokonutui/team-selector.tsx'
+import adult from './assets/guests/adult.webp'
+import adult2 from './assets/guests/adult-2.webp'
+import adult3 from './assets/guests/adult-3.webp'
+import child from './assets/guests/child.webp'
 import { addMonths, formatDate, monthName } from './dates.ts'
 import { addDays, nightsBetween, shortDate } from './rules.ts'
 import type { ISODate } from './types.ts'
@@ -169,7 +174,6 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 
 export function Occupancy({ adults, kids, most, onChange }: OccupancyProps) {
   const ref = useRef<HTMLDivElement>(null)
-  const isFull = adults + kids >= most
   return (
     <>
       <button type="button" popoverTarget="stay-guests" className={`${box} [anchor-name:--stay-guests]`}>
@@ -190,11 +194,29 @@ export function Occupancy({ adults, kids, most, onChange }: OccupancyProps) {
         popover="auto"
         role="dialog"
         aria-label="Select occupancy"
-        className={`${popup} w-80 [position-anchor:--stay-guests] md:[position-area:bottom_span-right]`}
+        className={`${popup} w-80 md:w-136 [position-anchor:--stay-guests] md:[position-area:bottom_span-right]`}
       >
         <div className="space-y-3">
-          <Stepper label="Adults" value={adults} min={1} isFull={isFull} onChange={(n) => onChange({ adults: n })} />
-          <Stepper label="Children" value={kids} min={0} isFull={isFull} onChange={(n) => onChange({ children: n })} />
+          <div className="grid gap-3 md:grid-cols-2">
+            <TeamSelector
+              label="Adults"
+              unit={['adult', 'adults']}
+              pictures={[`url("${adult}") 50% 44% / 156%`, `url("${adult2}") 50% 30% / 143%`, `url("${adult3}") 50% 44% / 156%`]}
+              value={adults}
+              min={1}
+              max={most - kids}
+              onValueChange={(n) => onChange({ adults: n })}
+            />
+            <TeamSelector
+              label="Children"
+              unit={['child', 'children']}
+              pictures={[`url("${child}") 50% 30% / 143%`]}
+              value={kids}
+              min={0}
+              max={most - adults}
+              onValueChange={(n) => onChange({ children: n })}
+            />
+          </div>
           <p className="text-sm text-stone-600">The largest unit holds {most} guests.</p>
           <Button className="w-full" onClick={() => ref.current?.hidePopover()}>
             Done
@@ -202,24 +224,5 @@ export function Occupancy({ adults, kids, most, onChange }: OccupancyProps) {
         </div>
       </div>
     </>
-  )
-}
-
-function Stepper(props: { label: string; value: number; min: number; isFull: boolean; onChange: (n: number) => void }) {
-  const { label, value, min, isFull, onChange } = props
-  const button = 'size-11 text-2xl leading-none text-primary enabled:hover:bg-stone-100 disabled:text-stone-300'
-  return (
-    <div role="group" aria-label={label} className="flex items-center justify-between">
-      <span className="font-medium">{label}</span>
-      <span className="flex items-center rounded-md border border-stone-400">
-        <button type="button" aria-label={`Fewer ${label.toLowerCase()}`} className={button} disabled={value <= min} onClick={() => onChange(value - 1)}>
-          −
-        </button>
-        <output className="w-10 text-center font-medium tabular-nums">{value}</output>
-        <button type="button" aria-label={`More ${label.toLowerCase()}`} className={button} disabled={isFull} onClick={() => onChange(value + 1)}>
-          +
-        </button>
-      </span>
-    </div>
   )
 }

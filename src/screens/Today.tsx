@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react'
+import ActivityTerrain from '@/components/kokonutui/activity-terrain.tsx'
+import { roomsInUse } from '../calendar.ts'
 import {
   billFor,
   can,
@@ -64,17 +66,20 @@ export default function Today({ data, role, save, go }: ScreenProps) {
           </Rows>
         </Card>
 
-        <Card title="Dues in the house" aside={money(dues)}>
-          <Rows empty="Every guest in the house has paid.">
-            {s.dues
-              .toSorted((a, b) => b.balance - a.balance)
-              .map(({ booking: b, balance }) => (
-                <Row key={b.id} booking={b} name={guestName(data, b.guestId)} onOpen={() => go('check-out', b.id)}>
-                  <span className="tabular-nums">{money(balance)}</span>
-                </Row>
-              ))}
-          </Rows>
-        </Card>
+        <div className="min-w-0 space-y-4">
+          <Activity data={data} />
+          <Card title="Dues in the house" aside={money(dues)}>
+            <Rows empty="Every guest in the house has paid.">
+              {s.dues
+                .toSorted((a, b) => b.balance - a.balance)
+                .map(({ booking: b, balance }) => (
+                  <Row key={b.id} booking={b} name={guestName(data, b.guestId)} onOpen={() => go('check-out', b.id)}>
+                    <span className="tabular-nums">{money(balance)}</span>
+                  </Row>
+                ))}
+            </Rows>
+          </Card>
+        </div>
 
         <div className="space-y-4">
           <Card title="Money recorded today">
@@ -90,6 +95,25 @@ export default function Today({ data, role, save, go }: ScreenProps) {
         </div>
       </div>
     </Page>
+  )
+}
+
+const activityWeeks = 8
+
+function Activity({ data }: Pick<ScreenProps, 'data'>) {
+  const nights = roomsInUse(data, activityWeeks)
+  const counts = nights.map((n) => n.rooms)
+  const busiest = nights.reduce((a, b) => (b.rooms >= a.rooms ? b : a))
+  return (
+    <ActivityTerrain
+      // It draws its data once, so new numbers need a new one
+      key={`${data.settings.demoDate} ${counts}`}
+      title="Resort activity"
+      summary={`Rooms in use each night, last ${activityWeeks} weeks. ${busiest.rooms ? `Busiest: ${busiest.rooms} on ${shortDate(busiest.date)}` : 'No guests yet'}`}
+      unit={['room in use', 'rooms in use']}
+      data={counts}
+      endDate={data.settings.demoDate}
+    />
   )
 }
 

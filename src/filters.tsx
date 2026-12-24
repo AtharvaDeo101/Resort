@@ -1,10 +1,11 @@
 import { type ReactNode, useState } from 'react'
 import { byDay, daysFrom, monthWeeks } from './calendar.ts'
+import { search } from './data.ts'
 import { addMonths, formatDate, monthName } from './dates.ts'
 import { usePages } from './pages.ts'
 import { billFor, roomTypeOf } from './rules.ts'
 import type { Booking, Data, ISODate } from './types.ts'
-import { Button, Page, PageButtons } from './ui.tsx'
+import { Button, Input, Page, PageButtons } from './ui.tsx'
 
 /** `marked` days get a dot. */
 export function MiniMonth(props: {
@@ -119,17 +120,30 @@ export function GuestListPage(props: {
   const [date, setDate] = useState<ISODate>()
   // Nothing ticked in a group means everything in it
   const [ticked, setTicked] = useState<Record<string, string[]>>({})
+  const [text, setText] = useState('')
+
+  // The shared search needs two characters; until then show everyone. A whole room number shows only that room.
+  const q = text.trim().toLowerCase()
+  const found = search(data, text)
+  const wholeRoom = data.units.some((u) => u.id.toLowerCase() === q)
+  const named = (b: Booking) => {
+    const room = b.unitId.toLowerCase()
+    if (q.length < 2) return true
+    if (wholeRoom) return room === q
+    return room.startsWith(q) || found.bookings.includes(b) || found.guests.some((g) => g.id === b.guestId)
+  }
 
   const every = byDay(list, end, today)
   const onDate = date ? every.filter(([day]) => day === date) : every
   const guests = onDate.flatMap(([, bookings]) => bookings)
   const groups = [...guestGroups(data), ...extra.filter((g) => guests.some((b) => g.of(b)))]
-  const fits = (b: Booking) => groups.every((g) => !ticked[g.title]?.length || ticked[g.title].includes(g.of(b)))
+  const fits = (b: Booking) =>
+    named(b) && groups.every((g) => !ticked[g.title]?.length || ticked[g.title].includes(g.of(b)))
   const days = onDate.map(([day, bookings]) => [day, bookings.filter(fits)] as const).filter(([, bookings]) => bookings.length)
   const matching = days.flatMap(([, bookings]) => bookings)
   const shown = matching.length
-  const { onPage, top, buttons } = usePages(matching, JSON.stringify([date, ticked]))
-  // An empty today, or an empty day that was picked, still gets its header. Not when it is the ticks that emptied it.
+  const { onPage, top, buttons } = usePages(matching, JSON.stringify([date, ticked, text]))
+  // An empty today, or an empty day that was picked, still gets its header. Not when it is the search or ticks that emptied it.
   const asked = date ?? today
   if (!onDate.some(([day]) => day === asked)) days.unshift([asked, []])
   const daysOnPage = days.filter(([, bookings]) => (bookings.length ? bookings.some((b) => onPage.includes(b)) : buttons.page === 0))
@@ -166,13 +180,29 @@ export function GuestListPage(props: {
                 onChange={(next) => setTicked({ ...ticked, [g.title]: next })}
               />
             ))}
-            <Button className="w-full" onClick={() => setTicked({})}>
+            <Button
+              className="w-full"
+              onClick={() => {
+                setTicked({})
+                setText('')
+              }}
+            >
               Clear filters
             </Button>
           </div>
         </details>
         <div ref={top} className="min-w-0 scroll-mt-3 space-y-4">
-          {guests.length > 0 && shown === 0 && <p>No guests match. Clear the filters to see everyone.</p>}
+          <div className="sm:w-80">
+            <Input
+              type="search"
+              aria-label="Search by guest name, mobile, room or booking number"
+              placeholder="Name, mobile, room or booking"
+              autoComplete="off"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+          </div>
+          {guests.length > 0 && shown === 0 && <p>No guests match{date && ' on this date'}. Change the search or clear the filters.</p>}
           {daysOnPage.map(([day, bookings]) => (
             <section key={day} aria-labelledby={`day-${day}`} className="overflow-hidden rounded-xl border border-stone-200 bg-white shadow-box">
               <div

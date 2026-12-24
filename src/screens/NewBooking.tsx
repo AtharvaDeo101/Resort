@@ -1,5 +1,6 @@
 import { type FormEvent, Fragment, type ReactNode, useRef, useState } from 'react'
 import { BedDouble } from 'lucide-react'
+import AICheckout from '@/components/kokonutui/ai-checkout.tsx'
 import scene from '../assets/resort.jpg'
 import { createBooking, datesRefusal, guestByMobile, type NewBooking as Draft, nextBookingId, previewBill, unitRefusal } from '../newBooking.ts'
 import {
@@ -16,7 +17,7 @@ import {
   roomTypeOf,
   shortDate,
 } from '../rules.ts'
-import type { BookingSource, Data, Guest, MealPlan, PaymentMode, ScreenProps, Unit } from '../types.ts'
+import type { BookingSource, Data, Guest, MealPlan, PaymentMode, RoomType, ScreenProps, Unit } from '../types.ts'
 import { Button, Card, ErrorNote, Field, Input, RoomLabel, Select } from '../ui.tsx'
 import { DateRange, Occupancy } from '../StayPicker.tsx'
 import { useAction } from './props.ts'
@@ -302,7 +303,17 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
           </Card>
 
           <Card title="Price">
-            {bill ? <Price bill={bill} /> : <p>Choose a unit to see the price.</p>}
+            {bill ? (
+              <Price
+                bill={bill}
+                type={roomTypeOf(data, form.unitId)}
+                draft={draft}
+                canAdd={!unitRefusal(data, { ...draft, checkOut: addDays(form.checkOut, 1) })}
+                onNights={(nights) => change({ checkOut: addDays(form.checkIn, nights) })}
+              />
+            ) : (
+              <p>Choose a unit to see the price.</p>
+            )}
             <div className="mt-4 space-y-2">
               <ErrorNote>{action.error}</ErrorNote>
               <Button type="submit" look="primary" className="w-full">
@@ -400,32 +411,31 @@ function PastStays({ data, guest }: { data: Data; guest: Guest }) {
   )
 }
 
-function Price({ bill }: { bill: Bill }) {
-  const lines: [ReactNode, number, boolean?][] = [
-    [`Room, ${bill.nights} ${bill.nights === 1 ? 'night' : 'nights'}`, bill.room],
-    ['Discount', -bill.discount],
-    ['Extra bed', bill.extraBed],
-    ...bill.extras.map((e): [ReactNode, number] => [e.description, e.amount]),
-    ['CGST', bill.cgst],
-    ['SGST', bill.sgst],
-    ['Rounding', bill.rounding],
-    ['Total', bill.total, true],
-    ['Advance', -bill.received],
-    ['Balance', bill.balance, true],
-  ]
+type PriceProps = { bill: Bill; type: RoomType; draft: Draft; canAdd: boolean; onNights: (nights: number) => void }
+
+function Price({ bill, type, draft, canAdd, onNights }: PriceProps) {
+  const line = (label: string, amount: number) => ({ label, value: money(amount), amount })
+  const used = (lines: ReturnType<typeof line>[]) => lines.filter((l) => l.amount !== 0)
   return (
-    <>
-      <dl>
-        {lines
-          .filter(([, amount, always]) => amount !== 0 || always)
-          .map(([label, amount, strong], i) => (
-            <div key={i} className={`flex justify-between gap-4 py-1 ${strong ? 'font-semibold text-stone-900' : ''}`}>
-              <dt>{label}</dt>
-              <dd className="tabular-nums">{money(amount)}</dd>
-            </div>
-          ))}
-      </dl>
-      <p className="mt-1 text-sm text-stone-600">Room GST is {bill.roomGstRate}% at this price per night.</p>
-    </>
+    <AICheckout
+      title={`${type.name} ${draft.unitId}`}
+      subtitle={`${shortDate(draft.checkIn)} to ${shortDate(draft.checkOut)}, ${money(bill.room / bill.nights)} a night`}
+      photo={photoOf(type.id)}
+      nights={bill.nights}
+      canAdd={canAdd}
+      onNights={onNights}
+      lines={used([
+        line('Room', bill.room),
+        line('Discount', -bill.discount),
+        line('Extra bed', bill.extraBed),
+        ...bill.extras.map((e) => line(e.description, e.amount)),
+        line('CGST', bill.cgst),
+        line('SGST', bill.sgst),
+        line('Rounding', bill.rounding),
+      ])}
+      total={money(bill.total)}
+      after={bill.received ? [line(`${draft.advance!.mode} advance`, -bill.received), line('Balance', bill.balance)] : []}
+      note={`Room GST is ${bill.roomGstRate}% at this price per night.`}
+    />
   )
 }

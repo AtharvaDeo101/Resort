@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { byDay, dayFacts, monthWeeks, stack, weekStart } from './calendar.ts'
+import { byDay, dayFacts, roomsInUse, monthWeeks, stack, weekStart } from './calendar.ts'
 import { addDays, todaySummary } from './rules.ts'
 import { sampleData } from './sample.ts'
 
@@ -61,4 +61,16 @@ test('guests are listed under their day in order, today matches the Today screen
   const late = new Map(byDay(waiting, 'checkIn', next))
   assert.equal(late.has('2026-12-23'), false)
   for (const b of now.arrivals) assert.ok(late.get(next)!.includes(b))
+})
+
+test('rooms in use covers whole weeks up to today, matches the Today screen, and leaves out guests who never came', () => {
+  const data = sampleData('2026-12-24')
+  const nights = roomsInUse(data, 8)
+  assert.equal(nights[0].date, '2026-11-01')
+  assert.deepEqual(nights.at(-1), { date: '2026-12-24', rooms: todaySummary(data).occupied })
+  const on = (date: string) => nights.find((n) => n.date === date)!.rooms
+  // 101 was taken for two nights from 14 November and nothing else was
+  assert.deepEqual(['2026-11-13', '2026-11-14', '2026-11-15', '2026-11-16'].map(on), [0, 1, 1, 0])
+  const without = { ...data, bookings: data.bookings.filter((b) => b.status !== 'No-show') }
+  assert.deepEqual(roomsInUse(without, 8), nights)
 })
