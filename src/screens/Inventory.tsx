@@ -17,8 +17,9 @@ import {
 import { type FormEvent, useState } from 'react'
 import { addStockItem, can, recordStock, shortDate, stockLeft } from '../rules.ts'
 import { Ticks } from '../filters.tsx'
+import { PAGE_SIZE, usePages } from '../pages.ts'
 import type { StockItem, StockMovement } from '../types.ts'
-import { Button, ErrorNote, Field, Input, Label, Page, Popup, PopupButtons, Select } from '../ui.tsx'
+import { Button, ErrorNote, Field, Input, Label, Page, PageButtons, Popup, PopupButtons, Select } from '../ui.tsx'
 import { type ScreenProps, useAction } from './props.ts'
 
 type Reason = StockMovement['reason']
@@ -85,10 +86,19 @@ export default function Inventory(props: ScreenProps) {
       (!levels.length || levels.includes(levelOf(x))) &&
       (!units.length || units.includes(x.item.unitOfMeasure)),
   )
+  // An item just added opens the page it is on, until something is filtered
+  const [added, setAdded] = useState('')
+  const filtered = search || levels.length || units.length
+  const { onPage, top, showing, buttons } = usePages(
+    shown,
+    JSON.stringify([search, levels, units, added]),
+    filtered ? 0 : Math.floor(shown.findIndex((x) => x.item.name === added) / PAGE_SIZE),
+  )
   const clear = () => {
     setSearch('')
     setLevels([])
     setUnits([])
+    setAdded('')
   }
 
   return (
@@ -124,7 +134,7 @@ export default function Inventory(props: ScreenProps) {
             </Button>
           </div>
         </details>
-        <div className="min-w-0 space-y-3">
+        <div ref={top} className="min-w-0 scroll-mt-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <div className="w-full sm:w-64">
               <Input
@@ -137,12 +147,12 @@ export default function Inventory(props: ScreenProps) {
               />
             </div>
             <p role="status" className="text-sm text-stone-600">
-              Showing {shown.length} of {items.length} items
+              Showing {showing(items.length)} items
             </p>
           </div>
           {shown.length ? (
             <ul className="divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white shadow-box px-4">
-              {shown.map(({ item, left, low }) => (
+              {onPage.map(({ item, left, low }) => (
                 <li key={item.id} className="py-3">
                   <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap sm:gap-4">
                     <Picture item={item} />
@@ -175,9 +185,10 @@ export default function Inventory(props: ScreenProps) {
               No items match. Change the search or clear the filters.
             </p>
           )}
+          <PageButtons label="Inventory pages" {...buttons} />
         </div>
       </div>
-      {adding && <AddPopup {...props} onAdded={clear} onClose={() => setAdding(false)} />}
+      {adding && <AddPopup {...props} onAdded={(name) => (clear(), setAdded(name))} onClose={() => setAdding(false)} />}
       {recording && <RecordPopup {...props} item={recording} onClose={() => setRecording(null)} />}
     </Page>
   )
@@ -215,8 +226,8 @@ async function shrink(file: File): Promise<string> {
   return canvas.toDataURL('image/jpeg', 0.8)
 }
 
-/** `onAdded` clears the filters, so the new item is never hidden. */
-function AddPopup({ data, role, save, onAdded, onClose }: ScreenProps & { onAdded: () => void; onClose: () => void }) {
+/** `onAdded` clears the filters and opens the new item's page, so it is never hidden. */
+function AddPopup({ data, role, save, onAdded, onClose }: ScreenProps & { onAdded: (name: string) => void; onClose: () => void }) {
   const action = useAction(save)
   const [photo, setPhoto] = useState<string>()
   const [loading, setLoading] = useState(false)
@@ -241,7 +252,7 @@ function AddPopup({ data, role, save, onAdded, onClose }: ScreenProps & { onAdde
     const whole = (name: string) => (text(name) ? Number(text(name)) : NaN)
     const item = { name: text('name'), unitOfMeasure: text('unit'), lowStockLevel: whole('low'), photo }
     if (!action.run(addStockItem(data, item, whole('quantity'), role))) return
-    onAdded()
+    onAdded(item.name)
     onClose()
   }
   return (

@@ -1,9 +1,10 @@
 import { type ReactNode, useState } from 'react'
 import { byDay, daysFrom, monthWeeks } from './calendar.ts'
 import { addMonths, formatDate, monthName } from './dates.ts'
+import { usePages } from './pages.ts'
 import { billFor, roomTypeOf } from './rules.ts'
 import type { Booking, Data, ISODate } from './types.ts'
-import { Button, Page } from './ui.tsx'
+import { Button, Page, PageButtons } from './ui.tsx'
 
 /** `marked` days get a dot. */
 export function MiniMonth(props: {
@@ -125,10 +126,13 @@ export function GuestListPage(props: {
   const groups = [...guestGroups(data), ...extra.filter((g) => guests.some((b) => g.of(b)))]
   const fits = (b: Booking) => groups.every((g) => !ticked[g.title]?.length || ticked[g.title].includes(g.of(b)))
   const days = onDate.map(([day, bookings]) => [day, bookings.filter(fits)] as const).filter(([, bookings]) => bookings.length)
-  const shown = days.reduce((n, [, bookings]) => n + bookings.length, 0)
+  const matching = days.flatMap(([, bookings]) => bookings)
+  const shown = matching.length
+  const { onPage, top, buttons } = usePages(matching, JSON.stringify([date, ticked]))
   // An empty today, or an empty day that was picked, still gets its header. Not when it is the ticks that emptied it.
   const asked = date ?? today
   if (!onDate.some(([day]) => day === asked)) days.unshift([asked, []])
+  const daysOnPage = days.filter(([, bookings]) => (bookings.length ? bookings.some((b) => onPage.includes(b)) : buttons.page === 0))
 
   return (
     <Page
@@ -167,9 +171,9 @@ export function GuestListPage(props: {
             </Button>
           </div>
         </details>
-        <div className="min-w-0 space-y-4">
+        <div ref={top} className="min-w-0 scroll-mt-3 space-y-4">
           {guests.length > 0 && shown === 0 && <p>No guests match. Clear the filters to see everyone.</p>}
-          {days.map(([day, bookings]) => (
+          {daysOnPage.map(([day, bookings]) => (
             <section key={day} aria-labelledby={`day-${day}`} className="overflow-hidden rounded-xl border border-stone-200 bg-white shadow-box">
               <div
                 className={`flex flex-wrap items-baseline justify-between gap-x-3 px-4 py-3 ${day === today ? 'bg-primary text-white' : 'bg-primary-100 text-primary-dark'}`}
@@ -177,17 +181,20 @@ export function GuestListPage(props: {
                 <h2 id={`day-${day}`} className="text-lg font-semibold">
                   {day === today && 'Today, '}
                   {formatDate(day)}
+                  {/* Its first guests are on the page before */}
+                  {bookings.length > 0 && !onPage.includes(bookings[0]) && ', continued'}
                 </h2>
                 <span className="text-sm">{count(bookings.length)}</span>
               </div>
               {bookings.length === 0 && <p className="px-4 py-3">{none}</p>}
               <ul className="divide-y divide-stone-200 px-4">
-                {bookings.map((b) => (
+                {bookings.filter((b) => onPage.includes(b)).map((b) => (
                   <li key={b.id}>{row(b)}</li>
                 ))}
               </ul>
             </section>
           ))}
+          <PageButtons label={`${title} pages`} {...buttons} />
         </div>
       </div>
     </Page>

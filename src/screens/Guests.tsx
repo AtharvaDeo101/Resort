@@ -2,9 +2,10 @@ import { type FormEvent, useState } from 'react'
 import { search } from '../data.ts'
 import { Ticks } from '../filters.tsx'
 import { guestHistory, saveGuest } from '../guests.ts'
+import { usePages } from '../pages.ts'
 import { billFor, money, roomTypeOf, shortDate } from '../rules.ts'
 import type { Booking, Guest, ScreenProps } from '../types.ts'
-import { Button, Card, ErrorNote, Field, Input, Label, Page } from '../ui.tsx'
+import { Button, Card, ErrorNote, Field, Input, Label, Page, PageButtons } from '../ui.tsx'
 import { useAction } from './props.ts'
 
 export default function Guests(props: ScreenProps) {
@@ -35,8 +36,9 @@ function GuestList({ data, go }: ScreenProps) {
         (!kinds.length || kinds.includes(g.kind)),
     )
     .toSorted((a, b) => a.guest.name.localeCompare(b.guest.name))
+  const { onPage, top, showing, buttons } = usePages(guests, JSON.stringify([text, stays, kinds]))
   return (
-    <Page wide title="Guests" aside={<span role="status">Showing {guests.length} of {data.guests.length} guests</span>}>
+    <Page wide title="Guests" aside={<span role="status">Showing {showing(data.guests.length)} guests</span>}>
       <div className="grid items-start gap-4 md:grid-cols-[12rem_minmax(0,1fr)]">
         {/* Folded on a phone, where it sits above the list */}
         <details open={wide} className="rounded-xl border border-stone-200 bg-white shadow-box p-4 md:sticky md:top-48 xl:top-38">
@@ -68,7 +70,7 @@ function GuestList({ data, go }: ScreenProps) {
             </Button>
           </div>
         </details>
-        <div className="min-w-0 space-y-3">
+        <div ref={top} className="min-w-0 scroll-mt-3 space-y-3">
           <div className="sm:w-64">
             <Field label="Name or mobile">
               <Input type="search" autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} />
@@ -77,7 +79,7 @@ function GuestList({ data, go }: ScreenProps) {
           {guests.length === 0 && <Card>No guests match. Change the search or clear the filters.</Card>}
           {/* Cards on a phone, one ruled list on a computer */}
           <ul className="grid gap-3 md:gap-0 md:divide-y md:divide-stone-200 md:rounded-xl md:border md:border-stone-200 md:bg-white md:shadow-box">
-            {guests.map(({ guest: g, staying, upcoming, past }) => (
+            {onPage.map(({ guest: g, staying, upcoming, past }) => (
               <li key={g.id}>
                 <button
                   type="button"
@@ -101,6 +103,7 @@ function GuestList({ data, go }: ScreenProps) {
               </li>
             ))}
           </ul>
+          <PageButtons label="Guest pages" {...buttons} />
         </div>
       </div>
     </Page>

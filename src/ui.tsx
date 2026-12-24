@@ -62,6 +62,24 @@ export function Card({ title, aside, children }: { title?: string; aside?: React
   )
 }
 
+/** Below a list shown with `usePages`. Nothing when it all fits on one page. */
+export function PageButtons({ label, page, pages, turn }: { label: string; page: number; pages: number; turn: (to: number) => void }) {
+  if (pages === 1) return null
+  return (
+    <nav aria-label={label} className="flex items-center justify-between gap-3 whitespace-nowrap">
+      <Button disabled={page === 0} onClick={() => turn(page - 1)}>
+        Previous
+      </Button>
+      <span className="text-center text-sm text-stone-600">
+        Page {page + 1} of {pages}
+      </span>
+      <Button look="primary" disabled={page === pages - 1} onClick={() => turn(page + 1)}>
+        Next page
+      </Button>
+    </nav>
+  )
+}
+
 export function Page(props: { title: string; aside?: ReactNode; wide?: boolean; children: ReactNode }) {
   const { title, aside, wide, children } = props
   return (
