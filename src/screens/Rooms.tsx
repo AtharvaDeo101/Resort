@@ -53,7 +53,7 @@ export default function Rooms(props: ScreenProps) {
       </ul>
       <div className="grid items-start gap-4 md:grid-cols-[12rem_minmax(0,1fr)]">
         {/* Folded on a phone, where it sits above the rooms */}
-        <details open={wide} className="rounded-xl border border-stone-200 bg-white p-4 md:sticky md:top-48 xl:top-38">
+        <details open={wide} className="rounded-xl border border-stone-200 bg-white shadow-box p-4 md:sticky md:top-48 xl:top-38">
           <summary className="cursor-pointer font-semibold text-primary">Filters</summary>
           <div className="mt-3 space-y-4">
             <Field label="Room number">
@@ -125,7 +125,7 @@ function UnitCard({ data, save, go, unit, onBlock }: ScreenProps & { unit: Unit;
   const planned = data.repairBlocks.filter((r) => r.unitId === unit.id && r.from > today)
 
   return (
-    <li className={`flex flex-col gap-2 rounded-xl border p-3 ${edges[state]}`}>
+    <li className={`flex flex-col gap-2 rounded-xl border p-3 shadow-box ${edges[state]}`}>
       <div className="flex items-center justify-between">
         <h3 className="text-lg font-semibold text-stone-900">{unit.id}</h3>
         <RoomLabel state={state} />

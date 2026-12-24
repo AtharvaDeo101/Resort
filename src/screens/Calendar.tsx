@@ -168,7 +168,7 @@ export default function Calendar({ data, role, params, go, save }: ScreenProps) 
             {notice}
           </p>
 
-          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-stone-200 bg-stone-200 sm:grid-cols-4">
+          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-stone-200 bg-stone-200 shadow-box sm:grid-cols-4">
             {totals.map(([name, value]) => (
               <div key={name} className="bg-white px-4 py-2">
                 <dt className="text-sm text-stone-600">{name}</dt>
@@ -178,7 +178,7 @@ export default function Calendar({ data, role, params, go, save }: ScreenProps) 
           </dl>
 
           {view === 'Month' && (
-            <div className="overflow-hidden rounded-lg border border-stone-200 bg-white">
+            <div className="overflow-hidden rounded-lg border border-stone-200 bg-white shadow-box">
               <div className="grid grid-cols-7 border-b border-stone-200 text-center text-xs font-medium text-stone-600 uppercase">
                 {daysFrom(weekStart(date), 7).map((d) => (
                   <span key={d} className="py-2">
@@ -193,7 +193,7 @@ export default function Calendar({ data, role, params, go, save }: ScreenProps) 
           )}
 
           {view === 'Week' && (
-            <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
+            <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white shadow-box">
               <div className="min-w-2xl">
                 <div className="grid grid-cols-7 border-b border-stone-200 text-center">
                   {days.map((d, i) => (

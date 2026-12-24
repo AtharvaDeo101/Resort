@@ -1,9 +1,9 @@
 import { type ReactNode, useState } from 'react'
-import { daysFrom, monthWeeks } from './calendar.ts'
+import { byDay, daysFrom, monthWeeks } from './calendar.ts'
 import { addMonths, formatDate, monthName } from './dates.ts'
 import { billFor, roomTypeOf } from './rules.ts'
 import type { Booking, Data, ISODate } from './types.ts'
-import { Button, Card, Page } from './ui.tsx'
+import { Button, Page } from './ui.tsx'
 
 /** `marked` days get a dot. */
 export function MiniMonth(props: {
@@ -96,47 +96,59 @@ const guestGroups = (data: Data): Group[] => [
   },
 ]
 
-/** A guest list with a calendar and filters on its left. `list` is what the chosen day holds, before the ticks. */
+/** Guests under a header for each day, with a calendar and filters on the left. */
 export function GuestListPage(props: {
   data: Data
   title: string
-  heading: string
-  count: string
-  none: string
   list: Booking[]
-  /** Filters besides room type and payment. */
+  /** The end of the stay that decides the day. */
+  end: 'checkIn' | 'checkOut'
+  count: (n: number) => string
+  none: string
+  /** Filters besides room type and payment. '' means it does not apply to that booking. */
   extra?: Group[]
-  date?: ISODate
-  marked: ISODate[]
-  onDate: (d: ISODate) => void
-  /** Goes back to the list the page opens with. Left out when it is already showing. */
-  reset?: { label: string; run: () => void }
   row: (b: Booking) => ReactNode
 }) {
-  const { data, title, heading, count, none, list, extra = [], date, marked, onDate, reset, row } = props
+  const { data, title, list, end, count, none, extra = [], row } = props
   const today = data.settings.demoDate
-  const groups = [...guestGroups(data), ...extra]
   // Folded on a phone, where it sits above the list
   const [wide] = useState(() => matchMedia('(min-width: 64rem)').matches)
-  const [month, setMonth] = useState((date ?? today).slice(0, 7))
+  const [month, setMonth] = useState(today.slice(0, 7))
+  // No date means every day
+  const [date, setDate] = useState<ISODate>()
   // Nothing ticked in a group means everything in it
   const [ticked, setTicked] = useState<Record<string, string[]>>({})
-  const shown = list.filter((b) => groups.every((g) => !ticked[g.title]?.length || ticked[g.title].includes(g.of(b))))
+
+  const every = byDay(list, end, today)
+  const onDate = date ? every.filter(([day]) => day === date) : every
+  const guests = onDate.flatMap(([, bookings]) => bookings)
+  const groups = [...guestGroups(data), ...extra.filter((g) => guests.some((b) => g.of(b)))]
+  const fits = (b: Booking) => groups.every((g) => !ticked[g.title]?.length || ticked[g.title].includes(g.of(b)))
+  const days = onDate.map(([day, bookings]) => [day, bookings.filter(fits)] as const).filter(([, bookings]) => bookings.length)
+  const shown = days.reduce((n, [, bookings]) => n + bookings.length, 0)
+  // An empty today, or an empty day that was picked, still gets its header. Not when it is the ticks that emptied it.
+  const asked = date ?? today
+  if (!onDate.some(([day]) => day === asked)) days.unshift([asked, []])
+
   return (
-    <Page title={title} wide>
+    <Page
+      title={title}
+      wide
+      aside={<span role="status">{shown < guests.length ? `Showing ${shown} of ${guests.length}` : count(shown)}</span>}
+    >
       <div className="grid items-start gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
         <details open={wide} className="card">
           <summary className="cursor-pointer font-semibold text-primary">Calendar and filters</summary>
-          <MiniMonth month={month} setMonth={setMonth} date={date} today={today} marked={marked} onPick={onDate} />
-          {reset && (
+          <MiniMonth month={month} setMonth={setMonth} date={date} today={today} marked={every.map(([day]) => day)} onPick={setDate} />
+          {date && (
             <Button
               className="mt-2 w-full"
               onClick={() => {
-                reset.run()
+                setDate(undefined)
                 setMonth(today.slice(0, 7))
               }}
             >
-              {reset.label}
+              Show all dates
             </Button>
           )}
           <div className="mt-4 space-y-4">
@@ -145,7 +157,7 @@ export function GuestListPage(props: {
                 key={g.title}
                 title={g.title}
                 options={g.options}
-                all={list.map(g.of)}
+                all={guests.map(g.of)}
                 ticked={ticked[g.title] ?? []}
                 onChange={(next) => setTicked({ ...ticked, [g.title]: next })}
               />
@@ -155,14 +167,28 @@ export function GuestListPage(props: {
             </Button>
           </div>
         </details>
-        <Card title={heading} aside={<span role="status">{shown.length < list.length ? `Showing ${shown.length} of ${list.length}` : count}</span>}>
-          {shown.length === 0 && <p>{list.length ? 'No guests match. Clear the filters to see everyone.' : none}</p>}
-          <ul className="divide-y divide-stone-200">
-            {shown.map((b) => (
-              <li key={b.id}>{row(b)}</li>
-            ))}
-          </ul>
-        </Card>
+        <div className="min-w-0 space-y-4">
+          {guests.length > 0 && shown === 0 && <p>No guests match. Clear the filters to see everyone.</p>}
+          {days.map(([day, bookings]) => (
+            <section key={day} aria-labelledby={`day-${day}`} className="overflow-hidden rounded-xl border border-stone-200 bg-white shadow-box">
+              <div
+                className={`flex flex-wrap items-baseline justify-between gap-x-3 px-4 py-3 ${day === today ? 'bg-primary text-white' : 'bg-primary-100 text-primary-dark'}`}
+              >
+                <h2 id={`day-${day}`} className="text-lg font-semibold">
+                  {day === today && 'Today, '}
+                  {formatDate(day)}
+                </h2>
+                <span className="text-sm">{count(bookings.length)}</span>
+              </div>
+              {bookings.length === 0 && <p className="px-4 py-3">{none}</p>}
+              <ul className="divide-y divide-stone-200 px-4">
+                {bookings.map((b) => (
+                  <li key={b.id}>{row(b)}</li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
       </div>
     </Page>
   )

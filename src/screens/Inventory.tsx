@@ -108,7 +108,7 @@ export default function Inventory(props: ScreenProps) {
     >
       <div className="grid items-start gap-4 md:grid-cols-[12rem_minmax(0,1fr)]">
         {/* Folded on a phone, where it sits above the list */}
-        <details open={wide} className="rounded-xl border border-stone-200 bg-white p-4 md:sticky md:top-48 xl:top-38">
+        <details open={wide} className="rounded-xl border border-stone-200 bg-white shadow-box p-4 md:sticky md:top-48 xl:top-38">
           <summary className="cursor-pointer font-semibold text-primary">Filters</summary>
           <div className="mt-3 space-y-4">
             <Ticks title="Stock level" options={['Low', 'Enough']} all={items.map(levelOf)} ticked={levels} onChange={setLevels} />
@@ -141,7 +141,7 @@ export default function Inventory(props: ScreenProps) {
             </p>
           </div>
           {shown.length ? (
-            <ul className="divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white px-4">
+            <ul className="divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white shadow-box px-4">
               {shown.map(({ item, left, low }) => (
                 <li key={item.id} className="py-3">
                   <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap sm:gap-4">
@@ -171,7 +171,7 @@ export default function Inventory(props: ScreenProps) {
               ))}
             </ul>
           ) : (
-            <p className="rounded-xl border border-stone-200 bg-white p-4 text-stone-600">
+            <p className="rounded-xl border border-stone-200 bg-white shadow-box p-4 text-stone-600">
               No items match. Change the search or clear the filters.
             </p>
           )}

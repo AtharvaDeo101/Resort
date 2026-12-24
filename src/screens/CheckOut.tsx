@@ -1,7 +1,5 @@
 import { type FormEvent, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { leavingOn } from '../calendar.ts'
-import { formatDate } from '../dates.ts'
 import { GuestListPage } from '../filters.tsx'
 import {
   addCharge,
@@ -26,7 +24,7 @@ import {
   shortDate,
 } from '../rules.ts'
 import type { Booking, Data, Paise, PaymentMode } from '../types.ts'
-import { Button, Card, ErrorNote, Field, Input, Page, Select } from '../ui.tsx'
+import { Button, Card, ErrorNote, Field, Input, Label, Page, Select } from '../ui.tsx'
 import { type ScreenProps, useAction } from './props.ts'
 
 const modes: PaymentMode[] = ['Cash', 'UPI', 'Card', 'Bank']
@@ -38,22 +36,14 @@ export default function CheckOut({ bookingId, ...props }: ScreenProps & { bookin
 
 function InHouse({ data, go }: ScreenProps) {
   const today = data.settings.demoDate
-  // No date means everyone in the house
-  const [date, setDate] = useState<string>()
-  const staying = data.bookings.filter((b) => b.status === 'Checked-in')
-  const list = (date ? leavingOn(data, date) : staying).toSorted((a, b) => a.checkOut.localeCompare(b.checkOut))
   return (
     <GuestListPage
-      title="Check-out"
-      heading={!date ? 'Guests in the house' : date === today ? 'Leaving today' : `Leaving on ${formatDate(date)}`}
-      count={`${list.length} ${list.length === 1 ? 'unit' : 'units'}`}
-      none={date ? 'No guest in the house leaves on this day.' : 'No guests are checked in.'}
-      list={list}
       data={data}
-      date={date}
-      marked={staying.map((b) => (b.checkOut < today ? today : b.checkOut))}
-      onDate={setDate}
-      reset={date ? { label: 'Show all guests', run: () => setDate(undefined) } : undefined}
+      title="Check-out"
+      list={data.bookings.filter((b) => b.status === 'Checked-in')}
+      end="checkOut"
+      count={(n) => `${n} to check out`}
+      none="No one is left to check out on this day."
       row={(b) => (
         <button
           type="button"
@@ -64,9 +54,10 @@ function InHouse({ data, go }: ScreenProps) {
           <span className="min-w-0 flex-1">
             <span className="block font-medium text-stone-900">{guestName(data, b.guestId)}</span>
             <span className="text-sm text-stone-600">
-              {b.checkOut > today ? `Until ${shortDate(b.checkOut)}` : 'Leaving today'}
+              {roomTypeOf(data, b.unitId).name}, since {shortDate(b.checkIn)}
             </span>
           </span>
+          {b.checkOut < today && <Label tone="amber">Due {shortDate(b.checkOut)}</Label>}
           <Balance amount={billFor(data, b).balance} />
         </button>
       )}

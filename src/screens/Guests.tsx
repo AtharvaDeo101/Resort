@@ -39,7 +39,7 @@ function GuestList({ data, go }: ScreenProps) {
     <Page wide title="Guests" aside={<span role="status">Showing {guests.length} of {data.guests.length} guests</span>}>
       <div className="grid items-start gap-4 md:grid-cols-[12rem_minmax(0,1fr)]">
         {/* Folded on a phone, where it sits above the list */}
-        <details open={wide} className="rounded-xl border border-stone-200 bg-white p-4 md:sticky md:top-48 xl:top-38">
+        <details open={wide} className="rounded-xl border border-stone-200 bg-white shadow-box p-4 md:sticky md:top-48 xl:top-38">
           <summary className="cursor-pointer font-semibold text-primary">Filters</summary>
           <div className="mt-3 space-y-4">
             <Ticks
@@ -76,13 +76,13 @@ function GuestList({ data, go }: ScreenProps) {
           </div>
           {guests.length === 0 && <Card>No guests match. Change the search or clear the filters.</Card>}
           {/* Cards on a phone, one ruled list on a computer */}
-          <ul className="grid gap-3 md:gap-0 md:divide-y md:divide-stone-200 md:rounded-xl md:border md:border-stone-200 md:bg-white">
+          <ul className="grid gap-3 md:gap-0 md:divide-y md:divide-stone-200 md:rounded-xl md:border md:border-stone-200 md:bg-white md:shadow-box">
             {guests.map(({ guest: g, staying, upcoming, past }) => (
               <li key={g.id}>
                 <button
                   type="button"
                   onClick={() => go('guests', { guest: g.id })}
-                  className="grid min-h-14 w-full grid-cols-[1fr_auto] items-center gap-x-4 rounded-xl border border-stone-200 bg-white px-4 py-2 text-left hover:bg-stone-50 md:grid-cols-[2fr_1fr_1fr_2fr] md:border-0"
+                  className="grid min-h-14 w-full grid-cols-[1fr_auto] items-center gap-x-4 rounded-xl border border-stone-200 bg-white shadow-box px-4 py-2 md:shadow-none text-left hover:bg-stone-50 md:grid-cols-[2fr_1fr_1fr_2fr] md:border-0"
                 >
                   <span className="font-medium text-stone-900">{g.name}</span>
                   <span className="text-stone-600 tabular-nums">{g.mobile}</span>

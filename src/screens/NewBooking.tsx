@@ -336,7 +336,7 @@ function FilterPanel(props: { data: Data; free: Unit[]; filters: Filters; onChan
   return (
     <details
       open={wide}
-      className="min-w-0 rounded-xl border border-stone-200 bg-white p-4 md:sticky md:top-48 xl:top-38"
+      className="min-w-0 rounded-xl border border-stone-200 bg-white shadow-box p-4 md:sticky md:top-48 xl:top-38"
     >
       <summary className="cursor-pointer font-semibold text-primary">Filters</summary>
       <div className="mt-3 space-y-4">

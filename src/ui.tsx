@@ -50,7 +50,7 @@ export function Select({ options, ...rest }: ComponentProps<'select'> & { option
 
 export function Card({ title, aside, children }: { title?: string; aside?: ReactNode; children: ReactNode }) {
   return (
-    <section className="rounded-xl border border-stone-200 bg-white p-4">
+    <section className="rounded-xl border border-stone-200 bg-white shadow-box p-4">
       {title && (
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3">
           <h2 className="font-semibold text-primary">{title}</h2>

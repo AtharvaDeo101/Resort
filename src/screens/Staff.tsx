@@ -44,7 +44,7 @@ export default function Staff(props: ScreenProps) {
         present today
       </p>
       <ErrorNote>{action.error}</ErrorNote>
-      <ul className="divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white px-4">
+      <ul className="divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white shadow-box px-4">
         {people.map((p) => (
           <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
             <div className="min-w-48 flex-1">

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { arrivalsOn, dayFacts, leavingOn, monthWeeks, stack, weekStart } from './calendar.ts'
+import { byDay, dayFacts, monthWeeks, stack, weekStart } from './calendar.ts'
 import { addDays, todaySummary } from './rules.ts'
 import { sampleData } from './sample.ts'
 
@@ -45,12 +45,20 @@ test('the calendar counts today the same way as the Today screen', () => {
   assert.equal(new Set([...facts.arrivals, ...facts.departures, ...facts.staying]).size, facts.arrivals.length + facts.departures.length + facts.staying.length)
 })
 
-test('arrivals and departures for a day match the Today screen, and late guests show under today', () => {
+test('guests are listed under their day in order, today matches the Today screen, and late guests are under today', () => {
   const data = sampleData('2026-12-23')
   const now = todaySummary(data)
-  assert.deepEqual(arrivalsOn(data, '2026-12-23'), now.arrivals)
-  assert.deepEqual(leavingOn(data, '2026-12-23'), now.departures)
-  const late = { ...data, settings: { ...data.settings, demoDate: addDays('2026-12-23', 1) } }
-  for (const b of now.arrivals) assert.ok(arrivalsOn(late, '2026-12-24').includes(b))
-  assert.ok(arrivalsOn(data, '2026-12-24').every((b) => b.checkIn === '2026-12-24'))
+  const waiting = data.bookings.filter((b) => b.status === 'Confirmed')
+  const staying = data.bookings.filter((b) => b.status === 'Checked-in')
+  const arrivals = byDay(waiting, 'checkIn', '2026-12-23')
+  const ids = (list: { id: string }[] = []) => list.map((b) => b.id).toSorted()
+  assert.deepEqual(ids(new Map(arrivals).get('2026-12-23')), ids(now.arrivals))
+  assert.deepEqual(ids(new Map(byDay(staying, 'checkOut', '2026-12-23')).get('2026-12-23')), ids(now.departures))
+  const days = arrivals.map(([day]) => day)
+  assert.deepEqual(days, days.toSorted())
+  assert.equal(arrivals.flatMap(([, list]) => list).length, waiting.length)
+  const next = addDays('2026-12-23', 1)
+  const late = new Map(byDay(waiting, 'checkIn', next))
+  assert.equal(late.has('2026-12-23'), false)
+  for (const b of now.arrivals) assert.ok(late.get(next)!.includes(b))
 })

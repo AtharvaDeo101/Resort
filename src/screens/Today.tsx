@@ -24,7 +24,7 @@ export default function Today({ data, role, save, go }: ScreenProps) {
 
   return (
     <Page title="Today" aside={<span className="text-stone-600">{shortDate(today)}</span>}>
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-stone-200 bg-stone-200 md:grid-cols-5">
+      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-stone-200 bg-stone-200 shadow-box md:grid-cols-5">
         <Figure label="Arrivals" value={s.arrivals.length} />
         <Figure label="Departures" value={s.departures.length} />
         <Figure

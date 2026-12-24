@@ -47,14 +47,12 @@ export function dayFacts(data: Data, bookings: Booking[], date: ISODate) {
   }
 }
 
-/** Still to check in on a date. Today also holds anyone expected earlier who has not come. */
-export const arrivalsOn = (data: Data, date: ISODate) =>
-  data.bookings.filter(
-    (b) => b.status === 'Confirmed' && (b.checkIn === date || (date === data.settings.demoDate && b.checkIn < date)),
-  )
-
-/** In the house and leaving on a date. Today also holds anyone who should have left earlier. */
-export const leavingOn = (data: Data, date: ISODate) =>
-  data.bookings.filter(
-    (b) => b.status === 'Checked-in' && (b.checkOut === date || (date === data.settings.demoDate && b.checkOut < date)),
-  )
+/** Bookings under the day they arrive or leave, earliest first. Anyone late is under today, so nobody is missed. */
+export function byDay(bookings: Booking[], end: 'checkIn' | 'checkOut', today: ISODate): [ISODate, Booking[]][] {
+  const days = new Map<ISODate, Booking[]>()
+  for (const b of bookings.toSorted((x, y) => x[end].localeCompare(y[end]))) {
+    const day = b[end] < today ? today : b[end]
+    days.set(day, [...(days.get(day) ?? []), b])
+  }
+  return [...days]
+}

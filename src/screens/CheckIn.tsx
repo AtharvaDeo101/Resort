@@ -1,6 +1,4 @@
 import { type FormEvent, useState } from 'react'
-import { arrivalsOn } from '../calendar.ts'
-import { formatDate } from '../dates.ts'
 import { GuestListPage } from '../filters.tsx'
 import {
   addPayment,
@@ -35,28 +33,22 @@ const balanceText = (balance: number) =>
 
 function Arrivals({ data, go }: ScreenProps) {
   const today = data.settings.demoDate
-  const [date, setDate] = useState(today)
-  // The room's state is today's, so it says nothing about a later arrival
-  const ahead = date > today
-  const waiting = data.bookings.filter((b) => b.status === 'Confirmed')
-  const list = arrivalsOn(data, date)
   return (
     <GuestListPage
-      title="Check-in"
-      heading={date === today ? 'Arrivals' : `Arrivals on ${formatDate(date)}`}
-      count={`${list.length} to check in`}
-      none={date === today ? 'No arrivals left today.' : 'No one is waiting to check in on this day.'}
-      list={list}
       data={data}
-      extra={
-        ahead
-          ? []
-          : [{ title: 'Room state', options: ['Clean', 'Dirty', 'Occupied', 'Out of order'], of: (b) => roomState(data, b.unitId) }]
-      }
-      date={date}
-      marked={waiting.flatMap((b) => (b.checkIn < today ? [b.checkIn, today] : b.checkIn))}
-      onDate={setDate}
-      reset={date === today ? undefined : { label: 'Back to today', run: () => setDate(today) }}
+      title="Check-in"
+      list={data.bookings.filter((b) => b.status === 'Confirmed')}
+      end="checkIn"
+      count={(n) => `${n} to check in`}
+      none="No one is left to check in on this day."
+      extra={[
+        {
+          title: 'Room state today',
+          options: ['Clean', 'Dirty', 'Occupied', 'Out of order'],
+          // It says nothing about a later arrival
+          of: (b) => (b.checkIn <= today ? roomState(data, b.unitId) : ''),
+        },
+      ]}
       row={(b) => (
         <button
           type="button"
@@ -70,7 +62,7 @@ function Arrivals({ data, go }: ScreenProps) {
           </span>
           <span className="flex flex-wrap justify-end gap-1">
             {b.checkIn < today && <Label tone="amber">Due {shortDate(b.checkIn)}</Label>}
-            {!ahead && <RoomLabel state={roomState(data, b.unitId)} />}
+            {b.checkIn <= today && <RoomLabel state={roomState(data, b.unitId)} />}
           </span>
         </button>
       )}

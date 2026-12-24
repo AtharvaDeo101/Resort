@@ -23,6 +23,7 @@ import { getState, loadRole, save, saveRole, search, subscribe } from './data.ts
 import { formatDate } from './dates.ts'
 import NotificationBell from './NotificationBell.tsx'
 import { can } from './rules.ts'
+import RoomRings from './RoomRings.tsx'
 import Calendar from './screens/Calendar.tsx'
 import CheckIn from './screens/CheckIn.tsx'
 import CheckOut from './screens/CheckOut.tsx'
@@ -173,8 +174,10 @@ export default function App() {
         </main>
       </div>
 
-      {/* The extra space at the bottom on a phone clears the fixed menu */}
-      <footer className="mt-8 border-t-4 border-secondary bg-primary-dark pb-20 text-white md:pb-0 print:hidden">
+      <RoomRings data={data} />
+
+      {/* The extra space at the bottom clears the room rings, and the fixed menu on a phone */}
+      <footer className="mt-8 border-t-4 border-secondary bg-primary-dark pb-36 text-white md:pb-20 print:hidden">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-8 md:grid-cols-[1.2fr_1fr_1.3fr]">
           <div>
             <img src={logo} alt={data.settings.resortName} width={538} height={408} className="h-24 w-auto" />
