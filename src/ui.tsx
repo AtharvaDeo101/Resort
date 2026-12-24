@@ -2,7 +2,7 @@
 // Buttons and fields are at least 44 px high so they work on a phone.
 
 import { type ComponentProps, type ReactNode, useEffect, useRef } from 'react'
-import type { RoomState } from './rules.ts'
+import type { RoomState, RoomStatus } from './rules.ts'
 
 const buttonStyles = {
   primary: 'bg-secondary font-semibold text-primary-dark hover:bg-secondary-dark',
@@ -107,15 +107,41 @@ const tones = {
   blue: 'bg-sky-100 text-sky-900',
   amber: 'bg-amber-100 text-amber-900',
   grey: 'bg-stone-200 text-stone-800',
+  violet: 'bg-violet-100 text-violet-900',
+  teal: 'bg-cyan-100 text-cyan-900',
+  red: 'bg-red-100 text-red-900',
 }
 
 export function Label({ tone, children }: { tone: keyof typeof tones; children: ReactNode }) {
   return <span className={`inline-block rounded px-2 py-0.5 text-sm font-medium ${tones[tone]}`}>{children}</span>
 }
 
-const roomTones = { Clean: 'green', Occupied: 'blue', Dirty: 'amber', 'Out of order': 'grey' } as const
+const roomTones = {
+  Clean: 'green',
+  Available: 'green',
+  Booked: 'violet',
+  Occupied: 'blue',
+  Dirty: 'amber',
+  Cleaning: 'teal',
+  'Out of order': 'grey',
+} as const
 
-export const RoomLabel = ({ state }: { state: RoomState }) => <Label tone={roomTones[state]}>{state}</Label>
+/** The same colour for a status on every screen. */
+export const RoomLabel = ({ state }: { state: RoomState | RoomStatus }) => <Label tone={roomTones[state]}>{state}</Label>
+
+/** A room's specifications, e.g. Pool View. Nothing when it has none. */
+export function Specs({ names }: { names: string[] }) {
+  if (!names.length) return null
+  return (
+    <ul aria-label="Specifications" className="flex flex-wrap gap-1">
+      {names.map((name) => (
+        <li key={name} className="rounded border border-stone-300 bg-white px-1.5 text-xs leading-5 text-stone-700">
+          {name}
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 export function OwnerOnly({ title }: { title: string }) {
   return (
@@ -126,7 +152,8 @@ export function OwnerOnly({ title }: { title: string }) {
 }
 
 /** The browser's own pop-up. Escape and Cancel both call onClose. */
-export function Popup({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Popup(props: { title: string; wide?: boolean; onClose: () => void; children: ReactNode }) {
+  const { title, wide, onClose, children } = props
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current
@@ -143,7 +170,7 @@ export function Popup({ title, onClose, children }: { title: string; onClose: ()
         e.preventDefault()
         onClose()
       }}
-      className="m-auto w-[min(26rem,calc(100vw-2rem))] rounded-xl p-5 text-stone-800 backdrop:bg-stone-900/40"
+      className={`m-auto rounded-xl p-5 text-stone-800 backdrop:bg-stone-900/40 ${wide ? 'w-[min(44rem,calc(100vw-2rem))]' : 'w-[min(26rem,calc(100vw-2rem))]'}`}
     >
       <h2 className="mb-4 text-lg font-semibold text-primary">{title}</h2>
       {children}

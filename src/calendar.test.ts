@@ -35,7 +35,7 @@ test('stays share a lane on a same-day turnover, never when they overlap, and ar
   )
 })
 
-test('the calendar counts today the same way as the Today screen', () => {
+test('the calendar counts today the same way as the Home screen', () => {
   const data = sampleData('2026-12-23')
   const drawn = data.bookings.filter((b) => b.status !== 'Cancelled' && b.status !== 'No-show')
   const facts = dayFacts(data, drawn, '2026-12-23')
@@ -45,7 +45,7 @@ test('the calendar counts today the same way as the Today screen', () => {
   assert.equal(new Set([...facts.arrivals, ...facts.departures, ...facts.staying]).size, facts.arrivals.length + facts.departures.length + facts.staying.length)
 })
 
-test('guests are listed under their day in order, today matches the Today screen, and late guests are under today', () => {
+test('guests are listed under their day in order, today matches the Home screen, and late guests are under today', () => {
   const data = sampleData('2026-12-23')
   const now = todaySummary(data)
   const waiting = data.bookings.filter((b) => b.status === 'Confirmed')
@@ -63,7 +63,7 @@ test('guests are listed under their day in order, today matches the Today screen
   for (const b of now.arrivals) assert.ok(late.get(next)!.includes(b))
 })
 
-test('rooms in use covers whole weeks up to today, matches the Today screen, and leaves out guests who never came', () => {
+test('rooms in use covers whole weeks up to today, matches the Home screen, and leaves out guests who never came', () => {
   const data = sampleData('2026-12-24')
   const nights = roomsInUse(data, 8)
   assert.equal(nights[0].date, '2026-11-01')

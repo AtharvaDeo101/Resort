@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from 'react'
 import { GuestListPage } from '../filters.tsx'
+import { IdDocuments, ScanPopup } from '../IdScan.tsx'
 import {
   addPayment,
   billFor,
@@ -7,7 +8,9 @@ import {
   checkIn,
   checkInRefusal,
   freeUnits,
+  groupOf,
   guestName,
+  idTypes,
   markRoom,
   money,
   occupant,
@@ -15,12 +18,12 @@ import {
   roomState,
   roomTypeOf,
   shortDate,
+  specsOf,
 } from '../rules.ts'
 import type { Booking, IdType, PaymentMode, ScreenProps } from '../types.ts'
-import { Button, Card, ErrorNote, Field, Input, Label, Page, RoomLabel, Select } from '../ui.tsx'
+import { Button, Card, ErrorNote, Field, Input, Label, Page, RoomLabel, Select, Specs } from '../ui.tsx'
 import { useAction } from './props.ts'
 
-const idTypes: IdType[] = ['Aadhaar', 'Driving licence', 'Passport', 'Voter ID']
 const modes: PaymentMode[] = ['Cash', 'UPI', 'Card', 'Bank']
 
 export default function CheckIn(props: ScreenProps) {
@@ -44,7 +47,7 @@ function Arrivals({ data, go }: ScreenProps) {
       extra={[
         {
           title: 'Room state today',
-          options: ['Clean', 'Dirty', 'Occupied', 'Out of order'],
+          options: ['Clean', 'Dirty', 'Cleaning', 'Occupied', 'Out of order'],
           // It says nothing about a later arrival
           of: (b) => (b.checkIn <= today ? roomState(data, b.unitId) : ''),
         },
@@ -94,18 +97,39 @@ function Arrival(props: ScreenProps & { booking: Booking }) {
           </span>
           <span className="font-semibold">{balanceText(balance)}</span>
           <RoomLabel state={state} />
+          <Specs names={specsOf(data, b.unitId)} />
         </div>
+        {b.requests && (
+          <p className="mt-2">
+            <span className="font-semibold">Requests:</span> {b.requests}
+          </p>
+        )}
+        {b.groupId && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="text-sm text-stone-600">Booked together:</span>
+            {groupOf(data, b)
+              .filter((x) => x.id !== b.id)
+              .map((x) => (
+                <Button key={x.id} onClick={() => go('check-in', x.id)}>
+                  {x.unitId}, {x.status.toLowerCase()}
+                </Button>
+              ))}
+          </div>
+        )}
       </Card>
 
       {b.status === 'Checked-in' ? (
-        <Card title="Checked in">
-          <p className="mb-3">
-            {b.unitId} is {state.toLowerCase()} now.
-          </p>
-          <Button look="primary" onClick={() => go('check-out', b.id)}>
-            Open bill
-          </Button>
-        </Card>
+        <>
+          <Card title="Checked in">
+            <p className="mb-3">
+              {b.unitId} is {state.toLowerCase()} now.
+            </p>
+            <Button look="primary" onClick={() => go('check-out', b.id)}>
+              Open bill
+            </Button>
+          </Card>
+          <ScannedIds {...props} />
+        </>
       ) : due ? (
         <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
           <div className="min-w-0 space-y-4">
@@ -134,7 +158,7 @@ function RoomProblem({ data, save, go, booking: b, refusal }: ScreenProps & { bo
     <Card title="The room is not ready">
       <div className="space-y-4">
         <ErrorNote>{refusal}</ErrorNote>
-        {roomState(data, b.unitId) === 'Dirty' && (
+        {['Dirty', 'Cleaning'].includes(roomState(data, b.unitId)) && (
           <Button look="primary" onClick={() => action.run(markRoom(data, b.unitId, true))}>
             Mark clean
           </Button>
@@ -149,13 +173,56 @@ function RoomProblem({ data, save, go, booking: b, refusal }: ScreenProps & { bo
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {swaps.map((u) => (
               <Button key={u.id} onClick={() => action.run(changeStay(data, b.id, { unitId: u.id }))}>
-                {u.id}, {roomTypeOf(data, u.id).name}
+                {[u.id, roomTypeOf(data, u.id).name, ...specsOf(data, u.id)].join(', ')}
               </Button>
             ))}
           </div>
         </div>
         <ErrorNote>{action.error}</ErrorNote>
       </div>
+    </Card>
+  )
+}
+
+const scansOf = ({ data, booking: b }: Pick<ScreenProps, 'data'> & { booking: Booking }, adult: number) =>
+  data.idDocuments.filter((d) => d.bookingId === b.id && d.adult === adult)
+
+/** After check-in, for an ID that was not scanned then. */
+function ScannedIds(props: ScreenProps & { booking: Booking }) {
+  const { data, save, booking: b } = props
+  const [scanning, setScanning] = useState<number>()
+  const given = data.guestIds.filter((g) => g.bookingId === b.id)
+  const nameOf = (adult: number) => given[adult]?.name ?? (adult === 0 ? guestName(data, b.guestId) : '')
+  return (
+    <Card title="Scanned IDs">
+      <ul className="divide-y divide-stone-200">
+        {Array.from({ length: b.adults }, (_, i) => (
+          <li key={i} className="py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-stone-900">
+                Adult {i + 1}
+                {nameOf(i) && `, ${nameOf(i)}`}
+              </span>
+              <Button aria-label={`Scan ID of adult ${i + 1}`} onClick={() => setScanning(i)}>
+                Scan ID
+              </Button>
+            </div>
+            <IdDocuments data={data} save={save} documents={scansOf(props, i)} />
+          </li>
+        ))}
+      </ul>
+      {scanning !== undefined && (
+        <ScanPopup
+          data={data}
+          save={save}
+          booking={b}
+          adult={scanning}
+          name={nameOf(scanning)}
+          idType={given[scanning]?.idType ?? 'Aadhaar'}
+          onSaved={() => {}}
+          onClose={() => setScanning(undefined)}
+        />
+      )}
     </Card>
   )
 }
@@ -169,6 +236,7 @@ function IdForm({ data, save, booking: b, blocked }: ScreenProps & { booking: Bo
       last4: '',
     })),
   )
+  const [scanning, setScanning] = useState<number>()
   const change = (index: number, next: Partial<(typeof ids)[number]>) => {
     action.setError('')
     setIds(ids.map((id, i) => (i === index ? { ...id, ...next } : id)))
@@ -192,9 +260,9 @@ function IdForm({ data, save, booking: b, blocked }: ScreenProps & { booking: Bo
               <Field label="ID type">
                 <Select options={idTypes} value={id.idType} onChange={(e) => change(i, { idType: e.target.value as IdType })} />
               </Field>
-              <Field label="Last 4 digits">
+              <Field label={id.idType === 'PAN card' ? 'Last 4 of PAN' : id.idType === 'Other ID' ? 'Last 4 of ID' : 'Last 4 digits'}>
                 <Input
-                  inputMode="numeric"
+                  inputMode={['PAN card', 'Other ID'].includes(id.idType) ? 'text' : 'numeric'}
                   autoComplete="off"
                   maxLength={4}
                   value={id.last4}
@@ -202,6 +270,10 @@ function IdForm({ data, save, booking: b, blocked }: ScreenProps & { booking: Bo
                 />
               </Field>
             </div>
+            <IdDocuments data={data} save={save} documents={scansOf({ data, booking: b }, i)} />
+            <Button className="mt-2" aria-label={`Scan ID of adult ${i + 1}`} onClick={() => setScanning(i)}>
+              Scan ID
+            </Button>
           </fieldset>
         ))}
         <ErrorNote>{action.error}</ErrorNote>
@@ -209,6 +281,19 @@ function IdForm({ data, save, booking: b, blocked }: ScreenProps & { booking: Bo
           {blocked ? 'Room not ready' : 'Complete check-in'}
         </Button>
       </form>
+      {/* Outside the form, so Enter in the pop-up cannot complete the check-in */}
+      {scanning !== undefined && (
+        <ScanPopup
+          data={data}
+          save={save}
+          booking={b}
+          adult={scanning}
+          name={ids[scanning].name}
+          idType={ids[scanning].idType}
+          onSaved={(id) => change(scanning, id)}
+          onClose={() => setScanning(undefined)}
+        />
+      )}
     </Card>
   )
 }

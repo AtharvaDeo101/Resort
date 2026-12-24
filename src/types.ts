@@ -16,13 +16,23 @@ export type RoomType = {
   maxGuests: number
 }
 
-/** Occupied and out of order are worked out from bookings and repair blocks, never stored. */
-export type Unit = { id: string; roomTypeId: string; clean: boolean }
+/** Something about a room worth knowing when choosing it, e.g. Pool View. The owner keeps the list in Settings. */
+export type RoomSpec = { id: string; name: string }
+
+/**
+ * Occupied and out of order are worked out from bookings and repair blocks, never stored.
+ * `cleaning` is set only on a room that is not clean yet and is being cleaned now.
+ */
+export type Unit = { id: string; roomTypeId: string; clean: boolean; cleaning?: true; specIds: string[] }
 
 /** `to` is the day the unit is usable again, so it works like a check-out date. */
 export type RepairBlock = { id: string; unitId: string; from: ISODate; to: ISODate; reason: string }
 
-export type Guest = { id: string; name: string; mobile: string; notes: string }
+/**
+ * Found by `mobile`. A family can share one number, so two guests may have the same mobile, but never the same name too.
+ * `address`, `email` and `gstin` are missing when the guest has not given them.
+ */
+export type Guest = { id: string; name: string; mobile: string; notes: string; address?: string; email?: string; gstin?: string }
 
 export type BookingStatus = 'Confirmed' | 'Checked-in' | 'Checked-out' | 'Cancelled' | 'No-show'
 export type BookingSource = 'Walk-in' | 'Phone' | 'Travel site' | 'Agent'
@@ -45,10 +55,30 @@ export type Booking = {
   extraBedPerNight: Paise
   source: BookingSource
   status: BookingStatus
+  /** Rooms booked together share this: the number of the first booking. Missing for one room on its own. */
+  groupId?: string
+  /** What the guest asked for, in the guest's own words. */
+  requests?: string
 }
 
-export type IdType = 'Aadhaar' | 'Driving licence' | 'Passport' | 'Voter ID'
+export type IdType = 'Aadhaar' | 'PAN card' | 'Driving licence' | 'Passport' | 'Voter ID' | 'Other ID'
 export type GuestId = { id: string; bookingId: string; name: string; idType: IdType; last4: string }
+
+export type IdSide = 'front' | 'back'
+
+/** Scanned pages of one ID. The pictures themselves are kept apart, in idImages.ts, under each page's `imageKey`. */
+export type IdDocument = {
+  id: string
+  bookingId: string
+  /** Who made the booking. `name` is the person on the ID, who may be someone else in the party. */
+  guestId: string
+  /** Which adult of the booking, from 0. */
+  adult: number
+  name: string
+  idType: IdType
+  date: ISODate
+  pages: { side: IdSide; imageKey: string }[]
+}
 
 export type Charge = {
   id: string
@@ -95,7 +125,7 @@ export type Staff = {
 export type Attendance = { staffId: string; date: ISODate; present: boolean }
 
 /** An extra staff can pick from a list, e.g. Bonfire. Becomes a Charge when added. */
-export type Extra = { name: string; price: Paise; gstRate: Percent }
+export type Extra = { name: string; price: Paise; gstRate: Percent; food?: true }
 
 export type Settings = {
   resortName: string
@@ -107,17 +137,27 @@ export type Settings = {
   discountLimit: Percent
   extraBedPrice: Paise
   extras: Extra[]
+  /** 24-hour 'HH:MM', shown on the invoice. Missing until the owner sets them. */
+  checkInTime?: string
+  checkOutTime?: string
+  /** The resort's own, printed at the top of the invoice. Missing until the owner sets them. */
+  website?: string
+  gstin?: string
+  /** The kinds of ID that must be scanned on both sides. Any other is scanned on the front only. */
+  twoSidedIds: IdType[]
 }
 
 /** Everything the app saves. */
 export type Data = {
   settings: Settings
   roomTypes: RoomType[]
+  roomSpecs: RoomSpec[]
   units: Unit[]
   repairBlocks: RepairBlock[]
   guests: Guest[]
   bookings: Booking[]
   guestIds: GuestId[]
+  idDocuments: IdDocument[]
   charges: Charge[]
   payments: Payment[]
   stockItems: StockItem[]
@@ -129,7 +169,7 @@ export type Data = {
 export type Role = 'Owner' | 'Receptionist'
 
 export type ScreenName =
-  | 'today'
+  | 'home'
   | 'calendar'
   | 'new-booking'
   | 'check-in'

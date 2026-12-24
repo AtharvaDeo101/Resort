@@ -1,0 +1,61 @@
+import { idTypes, setTwoSided } from '../rules.ts'
+import { useScanners } from '../scanner.ts'
+import { Button, Card, ErrorNote } from '../ui.tsx'
+import { type ScreenProps, useAction } from './props.ts'
+
+/** Which IDs need both sides scanned, and whether the scanner can be reached. */
+export default function ScannerSettings({ data, role, save }: Pick<ScreenProps, 'data' | 'role' | 'save'>) {
+  const action = useAction(save)
+  return (
+    <div className="space-y-4">
+      <Card title="Two-Side Scan">
+        <p className="mb-3 text-sm text-stone-600">
+          ON: staff must scan the front and the back. OFF: the front only. Scans already saved do not change.
+        </p>
+        <ul className="divide-y divide-stone-200 border-y border-stone-200">
+          {idTypes.map((type) => {
+            const on = data.settings.twoSidedIds.includes(type)
+            return (
+              <li key={type} className="flex items-center justify-between gap-3 py-2">
+                <span className="font-medium text-stone-900">{type}</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={on}
+                  aria-label={`Two-Side Scan for ${type}`}
+                  onClick={() => action.run(setTwoSided(data, type, !on, role))}
+                  className="flex min-h-11 items-center gap-2 rounded-lg px-2 font-medium focus-visible:outline-2 focus-visible:outline-primary"
+                >
+                  <span className="w-8 text-right">{on ? 'ON' : 'OFF'}</span>
+                  <span className={`flex h-6 w-11 items-center rounded-full p-0.5 ${on ? 'justify-end bg-primary' : 'bg-stone-400'}`}>
+                    <span className="size-5 rounded-full bg-white" />
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+        <div className="mt-3">
+          <ErrorNote>{action.error}</ErrorNote>
+        </div>
+      </Card>
+      <Connection />
+    </div>
+  )
+}
+
+function Connection() {
+  const { scanners, problem, looking, look } = useScanners()
+  return (
+    <Card title="Scanner">
+      <div className="space-y-3">
+        {looking && <p role="status">Looking for the scanner…</p>}
+        {scanners.length > 0 && <p>Connected: {scanners.map((s) => s.name).join(', ')}</p>}
+        <ErrorNote>{problem && `${problem}.`}</ErrorNote>
+        <Button disabled={looking} onClick={look}>
+          Check again
+        </Button>
+      </div>
+    </Card>
+  )
+}

@@ -5,11 +5,13 @@ import {
   cancelBooking,
   changeStay,
   findClash,
+  groupOf,
   money,
   nightsBetween,
   parseRupees,
   type Result,
   shortDate,
+  specsOf,
 } from '../rules.ts'
 import type { Booking, PaymentMode, ScreenProps } from '../types.ts'
 
@@ -92,13 +94,15 @@ export default function BookingDetails({
       <dl className="my-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
         {[
           ['Mobile', guest?.mobile],
-          ['Unit', `${b.unitId}, ${typeOf(b.unitId)?.name}`],
+          ['Unit', [b.unitId, typeOf(b.unitId)?.name, ...specsOf(data, b.unitId)].join(', ')],
+          ...(b.groupId ? [['Booked with', groupOf(data, b).filter((x) => x !== b).map((x) => `${x.unitId} (${x.id})`).join(', ')]] : []),
           ['Stay', `${shortDate(b.checkIn)} to ${shortDate(b.checkOut)}, ${nights} night${nights === 1 ? '' : 's'}`],
           ['Guests', `${b.adults} adult${b.adults === 1 ? '' : 's'}${b.children ? `, ${b.children} child${b.children === 1 ? '' : 'ren'}` : ''}`],
           ['Plan', `${b.mealPlan}, ${money(b.pricePerNight)} a night before GST`],
           ['Paid', money(held)],
           [bill.balance < 0 ? 'To return' : 'Balance', money(Math.abs(bill.balance))],
           ['Source', b.source],
+          ...(b.requests ? [['Requests', b.requests]] : []),
         ].map(([name, value]) => (
           <div key={name} className="contents">
             <dt className="text-stone-600">{name}</dt>
@@ -152,7 +156,7 @@ export default function BookingDetails({
             <select className="field" value={next.unitId} onChange={(e) => setNext({ ...next, unitId: e.target.value })}>
               {data.units.map((u) => (
                 <option key={u.id} value={u.id}>
-                  {u.id}, {typeOf(u.id)?.name}
+                  {[u.id, typeOf(u.id)?.name, ...specsOf(data, u.id)].join(', ')}
                   {findClash(data, u.id, stillHere, next.checkOut, b.id) ? ' (not free)' : ''}
                 </option>
               ))}

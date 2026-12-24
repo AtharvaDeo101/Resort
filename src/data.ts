@@ -1,6 +1,6 @@
 import { deviceToday } from './dates.ts'
-import { sampleData } from './sample.ts'
-import type { Data, Role } from './types.ts'
+import { sampleData, startingSpecs, startingTwoSided } from './sample.ts'
+import type { Data, Extra, Role, Unit } from './types.ts'
 
 // The only file that touches browser storage.
 // Change the version when the record types change, so old saved data is not loaded into new screens.
@@ -16,12 +16,34 @@ function load(): State {
   try {
     const saved = localStorage.getItem(KEY)
     if (!saved) return { data: sampleData(deviceToday()), error: '' }
-    const data: Data = JSON.parse(saved)
+    const data = withNewFields(JSON.parse(saved))
     // Saved on an earlier day: move on to today. Never back, or saved records could sit in the future.
     if (data.settings.demoDate < deviceToday()) data.settings.demoDate = deviceToday()
     return { data: withoutRemovedStock(data), error: '' }
   } catch {
     return { data: sampleData(deviceToday()), error: 'Saved data could not be read. Showing the starting data.' }
+  }
+}
+
+/** Records saved before a feature existed get its starting values here. Nothing saved is lost. */
+export function withNewFields(data: Data): Data {
+  return withIdScans(withSpecs(data))
+}
+
+function withIdScans(data: Data): Data {
+  if (data.idDocuments) return data
+  return { ...data, idDocuments: [], settings: { ...data.settings, twoSidedIds: startingTwoSided } }
+}
+
+/** Room specifications, and which extras are food. */
+function withSpecs(data: Data): Data {
+  if (data.roomSpecs) return data
+  const food = (e: Extra): Extra => (['Lunch', 'Dinner'].includes(e.name) ? { ...e, food: true } : e)
+  return {
+    ...data,
+    settings: { ...data.settings, extras: data.settings.extras.map(food) },
+    roomSpecs: startingSpecs,
+    units: data.units.map((u: Unit) => ({ ...u, specIds: u.specIds ?? [] })),
   }
 }
 

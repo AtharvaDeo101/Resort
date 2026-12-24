@@ -165,14 +165,16 @@ function MonthButton(props: {
 type OccupancyProps = {
   adults: number
   kids: number
-  /** The most guests any unit holds. */
+  /** The most guests one booking can have. */
   most: number
+  /** The most guests any one room holds. */
+  largest: number
   onChange: (next: { adults?: number; children?: number }) => void
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-export function Occupancy({ adults, kids, most, onChange }: OccupancyProps) {
+export function Occupancy({ adults, kids, most, largest, onChange }: OccupancyProps) {
   const ref = useRef<HTMLDivElement>(null)
   return (
     <>
@@ -217,7 +219,7 @@ export function Occupancy({ adults, kids, most, onChange }: OccupancyProps) {
               onValueChange={(n) => onChange({ children: n })}
             />
           </div>
-          <p className="text-sm text-stone-600">The largest unit holds {most} guests.</p>
+          <p className="text-sm text-stone-600">The largest room holds {largest} guests. A bigger group can take more rooms.</p>
           <Button className="w-full" onClick={() => ref.current?.hidePopover()}>
             Done
           </Button>

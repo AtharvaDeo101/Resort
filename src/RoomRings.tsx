@@ -17,6 +17,8 @@ export default function RoomRings({ data }: { data: Data }) {
   const states = data.units.map((u) => roomState(data, u.id))
   const count = (state: RoomState) => states.filter((s) => s === state).length
   const broken = count('Out of order')
+  const cleaning = count('Cleaning')
+  const others = [broken && `${broken} out of order`, cleaning && `${cleaning} being cleaned`].filter(Boolean).join(', ')
 
   return (
     // Above the menu on a phone
@@ -42,7 +44,7 @@ export default function RoomRings({ data }: { data: Data }) {
                   unit: 'rooms',
                 }))}
               />
-              {broken > 0 && <p className="-mt-2 pb-4 text-center text-sm text-stone-600">{broken} out of order</p>}
+              {others && <p className="-mt-2 pb-4 text-center text-sm text-stone-600">{others}</p>}
             </motion.div>
           )}
         </AnimatePresence>

@@ -91,3 +91,12 @@ test('floor cleaner and room freshener leave saved data, but not one added by ha
   assert.equal(next.stockMovements.length, data.stockMovements.length + 1)
   assert.equal(next.bookings, data.bookings)
 })
+
+test('data saved before rooms had specifications opens with every record kept', async () => {
+  const { withNewFields, getState } = await open()
+  const { data } = getState()
+  const old = JSON.parse(JSON.stringify(data, (key, value) => (['roomSpecs', 'specIds', 'food', 'idDocuments', 'twoSidedIds'].includes(key) ? undefined : value)))
+  const next = withNewFields(old)
+  assert.deepEqual(next, data)
+  assert.equal(withNewFields(next), next)
+})

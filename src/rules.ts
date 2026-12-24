@@ -9,7 +9,11 @@ import type {
   BookingStatus,
   Charge,
   Data,
+  Guest,
   GuestId,
+  IdDocument,
+  IdSide,
+  IdType,
   ISODate,
   Paise,
   Payment,
@@ -17,6 +21,7 @@ import type {
   Percent,
   RepairBlock,
   Role,
+  RoomSpec,
   RoomType,
   Settings,
   Staff,
@@ -53,6 +58,27 @@ export function money(amount: Paise): string {
     maximumFractionDigits: digits,
   })
   return `${amount < 0 ? '-' : ''}₹${text}`
+}
+
+const small =
+  ' one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ')
+const tens = '  twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
+
+function words(n: number): string {
+  if (n < 20) return small[n]
+  if (n < 100) return tens[Math.floor(n / 10)] + (n % 10 ? `-${small[n % 10]}` : '')
+  // The Indian way of counting: hundred, thousand, lakh, crore
+  const [size, name] = n < 1000 ? [100, 'hundred'] : n < 100_000 ? [1000, 'thousand'] : n < 10_000_000 ? [100_000, 'lakh'] : [10_000_000, 'crore']
+  return [words(Math.floor(n / Number(size))), name, words(n % Number(size))].filter(Boolean).join(' ')
+}
+
+/** 2076800 becomes 'Rupees twenty thousand seven hundred sixty-eight only'. For totals, which are whole rupees. */
+export const amountInWords = (amount: Paise) => `Rupees ${words(Math.round(Math.abs(amount) / 100)) || 'zero'} only`
+
+/** '13:00' becomes '1 PM', and '10:30' becomes '10:30 AM'. */
+export function clockTime(time: string): string {
+  const [hours, minutes] = time.split(':')
+  return `${Number(hours) % 12 || 12}${minutes === '00' ? '' : `:${minutes}`} ${Number(hours) < 12 ? 'AM' : 'PM'}`
 }
 
 /** Reads rupees typed by staff. Returns null for anything that is not a plain amount. */
@@ -161,14 +187,15 @@ const withBooking = (data: Data, booking: Booking): Data => ({
   bookings: data.bookings.map((b) => (b.id === booking.id ? booking : b)),
 })
 
+/** Clean or dirty, and in either case no longer being cleaned. */
 const withClean = (data: Data, unitId: string, clean: boolean): Data => ({
   ...data,
-  units: data.units.map((u) => (u.id === unitId ? { ...u, clean } : u)),
+  units: data.units.map((u) => (u.id === unitId ? { id: u.id, roomTypeId: u.roomTypeId, clean, specIds: u.specIds } : u)),
 })
 
 // ---------- Rooms ----------
 
-export type RoomState = 'Clean' | 'Occupied' | 'Dirty' | 'Out of order'
+export type RoomState = 'Clean' | 'Occupied' | 'Dirty' | 'Cleaning' | 'Out of order'
 
 export const occupant = (data: Data, unitId: string) =>
   data.bookings.find((b) => b.unitId === unitId && b.status === 'Checked-in')
@@ -181,9 +208,45 @@ export const repairToday = (data: Data, unitId: string) =>
 export function roomState(data: Data, unitId: string): RoomState {
   if (occupant(data, unitId)) return 'Occupied'
   if (repairToday(data, unitId)) return 'Out of order'
-  return data.units.find((u) => u.id === unitId)?.clean ? 'Clean' : 'Dirty'
+  const unit = data.units.find((u) => u.id === unitId)
+  return unit?.clean ? 'Clean' : unit?.cleaning ? 'Cleaning' : 'Dirty'
 }
 
+/** Like RoomState, but a clean room is split by whether a guest is still to come for tonight. */
+export type RoomStatus = 'Available' | 'Booked' | Exclude<RoomState, 'Clean'>
+export const roomStatuses: RoomStatus[] = ['Available', 'Booked', 'Occupied', 'Dirty', 'Cleaning', 'Out of order']
+
+/** The guest expected in this room tonight who has not arrived yet. */
+export const expectedTonight = (data: Data, unitId: string) =>
+  data.bookings.find(
+    (b) =>
+      b.unitId === unitId &&
+      b.status === 'Confirmed' &&
+      b.checkIn <= data.settings.demoDate &&
+      b.checkOut > data.settings.demoDate,
+  )
+
+/** Every room has exactly one status, so the counts always add up to all the rooms. */
+export function roomStatus(data: Data, unitId: string): RoomStatus {
+  const state = roomState(data, unitId)
+  if (state !== 'Clean') return state
+  return expectedTonight(data, unitId) ? 'Booked' : 'Available'
+}
+
+/** What a room is like for these dates. Dirty and Cleaning matter only to someone arriving today. */
+export function statusForStay(data: Data, unitId: string, from: ISODate, to: ISODate): RoomStatus {
+  const clash = findClash(data, unitId, from, to)
+  if (clash?.kind === 'repair') return 'Out of order'
+  if (clash) return clash.booking.status === 'Checked-in' ? 'Occupied' : 'Booked'
+  const state = roomState(data, unitId)
+  return from <= data.settings.demoDate && (state === 'Dirty' || state === 'Cleaning') ? state : 'Available'
+}
+
+/** The names of a room's specifications, in the order of the owner's list. */
+export function specsOf(data: Data, unitId: string): string[] {
+  const ids = data.units.find((u) => u.id === unitId)?.specIds ?? []
+  return data.roomSpecs.filter((s) => ids.includes(s.id)).map((s) => s.name)
+}
 /** Why a guest cannot be put in this unit right now, or null if they can. */
 export function roomRefusal(data: Data, unitId: string): string | null {
   switch (roomState(data, unitId)) {
@@ -191,6 +254,8 @@ export function roomRefusal(data: Data, unitId: string): string | null {
       return null
     case 'Dirty':
       return `${unitId} is dirty. Mark it clean or swap the unit`
+    case 'Cleaning':
+      return `${unitId} is being cleaned. Mark it clean when it is ready, or swap the unit`
     case 'Out of order':
       return `${unitId} is out of order. Swap the unit`
     case 'Occupied': {
@@ -204,6 +269,11 @@ export function roomRefusal(data: Data, unitId: string): string | null {
 export function markRoom(data: Data, unitId: string, clean: boolean): Result {
   if (occupant(data, unitId)) return refuse(`${unitId} is occupied, so it cannot be marked clean or dirty`)
   return done(withClean(data, unitId, clean))
+}
+
+export function startCleaning(data: Data, unitId: string): Result {
+  if (roomState(data, unitId) !== 'Dirty') return refuse(`${unitId} is not waiting to be cleaned`)
+  return done({ ...data, units: data.units.map((u) => (u.id === unitId ? { ...u, cleaning: true } : u)) })
 }
 
 export function blockForRepair(data: Data, unitId: string, from: ISODate, to: ISODate, reason: string): Result {
@@ -380,6 +450,38 @@ const refundKind = (role: Role): PaymentKind => ({
   approval: can(role, 'approve refunds') ? 'Approved' : 'Requested',
 })
 
+/** What the printed bill is called: a confirmation until the guest arrives. */
+export const invoiceTitle = (booking: Booking) => (booking.status === 'Confirmed' ? 'Reservation confirmation' : 'Tax invoice')
+
+/** The resort's GST number, used until the owner saves a different one in Settings. */
+export const resortGstin = (settings: Settings) => settings.gstin ?? '27AAJPA2111R2ZQ'
+
+const isGstin = (gstin: string) => /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)
+const cleanGstin = (text: string) => text.replace(/\s/g, '').toUpperCase()
+const badGstin = 'A GSTIN has 15 letters and numbers. Check it, or leave it blank'
+
+export type GuestDetails = { address: string; email: string; gstin: string }
+
+/** Tidies what staff typed. All optional, so a blank one is simply missing. */
+export function checkGuestDetails(
+  details: GuestDetails,
+): { ok: true; details: Pick<Guest, keyof GuestDetails> } | { ok: false; reason: string } {
+  const address = details.address.replace(/\s+/g, ' ').trim()
+  const email = details.email.trim()
+  const gstin = cleanGstin(details.gstin)
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    return { ok: false, reason: 'Enter a full email address, or leave it blank' }
+  if (gstin && !isGstin(gstin)) return { ok: false, reason: badGstin }
+  return { ok: true, details: { address: address || undefined, email: email || undefined, gstin: gstin || undefined } }
+}
+
+/** They belong to the guest, so they show on all their invoices. */
+export function saveInvoiceDetails(data: Data, guestId: string, typed: GuestDetails): Result {
+  const checked = checkGuestDetails(typed)
+  if (!checked.ok) return checked
+  return done({ ...data, guests: data.guests.map((g) => (g.id === guestId ? { ...g, ...checked.details } : g)) })
+}
+
 /** What is still owed to the guest and not already waiting for approval. */
 export const refundDue = (bill: Bill): Paise => Math.max(0, -bill.balance - bill.refundsWaiting)
 
@@ -473,17 +575,72 @@ export function checkInRefusal(data: Data, bookingId: string): string | null {
   return roomRefusal(data, booking.unitId)
 }
 
+export const idTypes: IdType[] = ['Aadhaar', 'PAN card', 'Driving licence', 'Passport', 'Voter ID', 'Other ID']
+
+/** A PAN ends in a letter, such as 234F, and other IDs can hold anything. The rest end in digits. */
+function last4Refusal({ idType, last4 }: Pick<GuestId, 'idType' | 'last4'>): string | null {
+  if (idType === 'PAN card') return /^\d{3}[A-Z]$/i.test(last4) ? null : 'Enter exactly the last 4 of the PAN, such as 234F'
+  if (idType === 'Other ID') return /^[A-Z\d]{4}$/i.test(last4) ? null : 'Enter exactly the last 4 letters or digits of each ID'
+  return /^\d{4}$/.test(last4) ? null : 'Enter exactly the last 4 digits of each ID'
+}
+
 export function checkIn(data: Data, bookingId: string, ids: Pick<GuestId, 'name' | 'idType' | 'last4'>[]): Result {
   const refusal = checkInRefusal(data, bookingId)
   if (refusal) return refuse(refusal)
   const booking = bookingOf(data, bookingId)
   if (ids.length !== booking.adults) return refuse(`Record an ID for each of the ${booking.adults} adults`)
   if (ids.some((g) => !g.name.trim())) return refuse('Enter the name on each ID')
-  if (ids.some((g) => !/^\d{4}$/.test(g.last4))) return refuse('Enter exactly the last 4 digits of each ID')
+  const badLast4 = ids.map(last4Refusal).find((r) => r !== null)
+  if (badLast4) return refuse(badLast4)
   const guestIds = [...data.guestIds]
   for (const { name, idType, last4 } of ids)
-    guestIds.push({ id: newId('id', guestIds), bookingId, name: name.trim(), idType, last4 })
+    guestIds.push({ id: newId('id', guestIds), bookingId, name: name.trim(), idType, last4: last4.toUpperCase() })
   return done({ ...withBooking(data, { ...booking, status: 'Checked-in' }), guestIds })
+}
+
+// ---------- Scanned IDs ----------
+
+/** The sides to scan for this kind of ID, in order. Set by the owner. */
+export const requiredSides = (settings: Settings, idType: IdType): IdSide[] =>
+  settings.twoSidedIds.includes(idType) ? ['front', 'back'] : ['front']
+
+export const sideName: Record<IdSide, string> = { front: 'Front Side', back: 'Back Side' }
+
+/** The first side still to scan, or undefined when all are there. */
+export const missingSide = (settings: Settings, idType: IdType, scanned: IdSide[]) =>
+  requiredSides(settings, idType).find((side) => !scanned.includes(side))
+
+/** All sides of one ID go in as one record, under the booking and the guest who made it. */
+export function saveIdDocument(data: Data, doc: Omit<IdDocument, 'id' | 'guestId' | 'date'>): Result {
+  const booking = data.bookings.find((b) => b.id === doc.bookingId)
+  if (!booking) return refuse('This booking is no longer there')
+  if (!isActive(booking)) return refuse(`${booking.id} is ${booking.status}, so documents cannot be added`)
+  if (!(doc.adult >= 0 && doc.adult < booking.adults)) return refuse('Choose which adult this ID belongs to')
+  const name = doc.name.trim()
+  if (!name) return refuse('Enter the name on the ID')
+  const missing = missingSide(data.settings, doc.idType, doc.pages.map((p) => p.side))
+  if (missing) return refuse(`Scan the ${sideName[missing]} first`)
+  const pages = requiredSides(data.settings, doc.idType).map((side) => doc.pages.find((p) => p.side === side)!)
+  if (doc.pages.length > pages.length) return refuse(`${doc.idType} is scanned on the front only. Remove the extra side`)
+  const saved: IdDocument = {
+    ...doc,
+    id: newId('d', data.idDocuments),
+    guestId: booking.guestId,
+    name,
+    date: data.settings.demoDate,
+    pages,
+  }
+  return done({ ...data, idDocuments: [...data.idDocuments, saved] })
+}
+
+export const removeIdDocument = (data: Data, id: string): Result =>
+  done({ ...data, idDocuments: data.idDocuments.filter((d) => d.id !== id) })
+
+/** Documents already saved keep the sides they have. */
+export function setTwoSided(data: Data, idType: IdType, on: boolean, role: Role): Result {
+  if (!can(role, 'settings')) return ownerOnly('change scanner settings')
+  const twoSidedIds = idTypes.filter((t) => (t === idType ? on : data.settings.twoSidedIds.includes(t)))
+  return done({ ...data, settings: { ...data.settings, twoSidedIds } })
 }
 
 export function checkOutRefusal(data: Data, bookingId: string): string | null {
@@ -542,7 +699,11 @@ export function cancelBooking(
   return done(refund.amount ? withPayment(cancelled, bookingId, refund, refundKind(role)) : cancelled)
 }
 
-// ---------- Today ----------
+/** All the bookings made together with this one, itself included. Just itself when it was one room. */
+export const groupOf = (data: Data, booking: Booking): Booking[] =>
+  booking.groupId ? data.bookings.filter((b) => b.groupId === booking.groupId) : [booking]
+
+// ---------- Home ----------
 
 export function todaySummary(data: Data) {
   const today = data.settings.demoDate
@@ -553,6 +714,10 @@ export function todaySummary(data: Data) {
     // Anyone still expected or still here from an earlier day stays on the list until dealt with.
     arrivals: bookings.filter((b) => b.status === 'Confirmed' && b.checkIn <= today),
     departures: staying.filter((b) => b.checkOut <= today),
+    // Already done today
+    arrived: bookings.filter((b) => (b.status === 'Checked-in' || b.status === 'Checked-out') && b.checkIn === today).length,
+    left: bookings.filter((b) => b.status === 'Checked-out' && b.checkOut === today).length,
+    guests: staying.reduce((n, b) => n + b.adults + b.children, 0),
     occupied: units.filter((u) => roomState(data, u.id) === 'Occupied').length,
     outOfOrder: units.filter((u) => roomState(data, u.id) === 'Out of order').length,
     units: units.length,
@@ -662,6 +827,16 @@ export function presentCount(data: Data) {
 export function saveSettings(data: Data, settings: Settings, roomTypes: RoomType[], role: Role): Result {
   if (!can(role, 'settings')) return ownerOnly('change settings')
   if (!settings.resortName.trim()) return refuse('Enter the resort name')
+  if (![settings.checkInTime, settings.checkOutTime].every((t) => !t || /^([01]\d|2[0-3]):[0-5]\d$/.test(t)))
+    return refuse('Enter the check-in and check-out times as hours and minutes')
+  const gstin = cleanGstin(settings.gstin ?? '')
+  if (gstin && !isGstin(gstin)) return refuse(badGstin)
+  const website = settings.website?.trim() || undefined
+  const names = settings.extras.map((e) => e.name.trim())
+  if (names.some((n) => !n)) return refuse('Enter a name for every service')
+  const twice = names.find((n, i) => names.findIndex((m) => m.toLowerCase() === n.toLowerCase()) !== i)
+  if (twice) return refuse(`${twice} is in the services twice`)
+  const extras = settings.extras.map((e, i) => ({ ...e, name: names[i] }))
   const rates = [settings.roomGstLow, settings.roomGstHigh, settings.discountLimit, ...settings.extras.map((e) => e.gstRate)]
   if (!rates.every(isPercent)) return refuse('GST rates and the discount limit must be whole numbers from 0 to 100')
   const prices = [
@@ -672,16 +847,67 @@ export function saveSettings(data: Data, settings: Settings, roomTypes: RoomType
   ]
   if (!prices.every(isPositive)) return refuse('Every price must be above zero')
   if (!roomTypes.every((t) => isPositive(t.maxGuests))) return refuse('Maximum guests must be a whole number above zero')
-  return done({ ...data, settings: { ...settings, resortName: settings.resortName.trim() }, roomTypes })
+  return done({ ...data, settings: { ...settings, resortName: settings.resortName.trim(), website, gstin: gstin || undefined, extras }, roomTypes })
 }
 
-export function addUnit(data: Data, id: string, roomTypeId: string, role: Role): Result {
+/** Only ones still on the owner's list, each once. */
+const knownSpecs = (data: Data, specIds: string[]) => data.roomSpecs.map((s) => s.id).filter((id) => specIds.includes(id))
+
+export function addUnit(data: Data, id: string, roomTypeId: string, role: Role, specIds: string[] = []): Result {
   if (!can(role, 'settings')) return ownerOnly('add a unit')
   const unitId = id.trim().toUpperCase()
   if (!unitId) return refuse('Enter the unit number')
   if (data.units.some((u) => u.id === unitId)) return refuse(`${unitId} already exists`)
   if (!data.roomTypes.some((t) => t.id === roomTypeId)) return refuse('Choose a room type')
-  return done({ ...data, units: [...data.units, { id: unitId, roomTypeId, clean: true }] })
+  const unit: Unit = { id: unitId, roomTypeId, clean: true, specIds: knownSpecs(data, specIds) }
+  return done({ ...data, units: [...data.units, unit] })
+}
+
+/** The number stays, because old bookings and invoices carry it. Saved bookings keep their agreed price. */
+export function saveUnit(data: Data, unitId: string, change: { roomTypeId: string; specIds: string[] }, role: Role): Result {
+  if (!can(role, 'settings')) return ownerOnly('change a room')
+  const type = data.roomTypes.find((t) => t.id === change.roomTypeId)
+  if (!type) return refuse('Choose a room type')
+  const tooMany = data.bookings.find((b) => b.unitId === unitId && isActive(b) && b.adults + b.children > type.maxGuests)
+  if (tooMany && roomTypeOf(data, unitId).id !== type.id)
+    return refuse(`${tooMany.id} has ${tooMany.adults + tooMany.children} guests in ${unitId}, but ${type.name} holds ${type.maxGuests}`)
+  const specIds = knownSpecs(data, change.specIds)
+  return done({ ...data, units: data.units.map((u) => (u.id === unitId ? { ...u, roomTypeId: type.id, specIds } : u)) })
+}
+
+/** Adds a specification when `id` is empty, otherwise renames it. */
+export function saveSpec(data: Data, spec: RoomSpec, role: Role): Result {
+  if (!can(role, 'settings')) return ownerOnly('change room specifications')
+  const name = spec.name.replace(/\s+/g, ' ').trim()
+  if (!name) return refuse('Enter the specification')
+  if (name.length > 40) return refuse('Keep the specification to 40 letters')
+  if (data.roomSpecs.some((s) => s.id !== spec.id && s.name.toLowerCase() === name.toLowerCase()))
+    return refuse(`${name} is already in the list`)
+  if (!spec.id) return done({ ...data, roomSpecs: [...data.roomSpecs, { id: newId('x', data.roomSpecs), name }] })
+  return done({ ...data, roomSpecs: data.roomSpecs.map((s) => (s.id === spec.id ? { ...s, name } : s)) })
+}
+
+/** Takes it off every room as well. */
+export function removeSpec(data: Data, specId: string, role: Role): Result {
+  if (!can(role, 'settings')) return ownerOnly('change room specifications')
+  return done({
+    ...data,
+    roomSpecs: data.roomSpecs.filter((s) => s.id !== specId),
+    units: data.units.map((u) => (u.specIds.includes(specId) ? { ...u, specIds: u.specIds.filter((id) => id !== specId) } : u)),
+  })
+}
+
+/** Gives the specification to exactly these rooms. */
+export function setSpecRooms(data: Data, specId: string, unitIds: string[], role: Role): Result {
+  if (!can(role, 'settings')) return ownerOnly('change room specifications')
+  if (!data.roomSpecs.some((s) => s.id === specId)) return refuse('Choose a specification')
+  return done({
+    ...data,
+    units: data.units.map((u) => {
+      const others = u.specIds.filter((id) => id !== specId)
+      return { ...u, specIds: knownSpecs(data, unitIds.includes(u.id) ? [...others, specId] : others) }
+    }),
+  })
 }
 
 export function removeUnit(data: Data, unitId: string, role: Role): Result {
