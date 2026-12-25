@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cleanMobile, createBooking, createStay, guestsByMobile, type NewBooking, previewBill, shareGuests, splitStay, type Stay } from './newBooking.ts'
+import { bedsFor, cleanMobile, createBooking, createStay, fullMobile, guestsByMobile, isGuestMobile, type NewBooking, previewBill, shareGuests, splitStay, type Stay } from './newBooking.ts'
 import { addDays, billFor, findClash, groupOf } from './rules.ts'
 import { sampleData } from './sample.ts'
 
@@ -112,8 +112,8 @@ test('two rooms are saved together, with the same bills as shown, one guest and 
   assert.ok(r.ok)
   const made = r.data.bookings.slice(data.bookings.length)
   assert.deepEqual(made.map((b) => [b.id, b.unitId, b.groupId, b.adults, b.extraBedPerNight, b.requests]), [
-    ['SR-1041', '101', 'SR-1041', 3, 0, 'Quiet rooms'],
-    ['SR-1042', 'E8', 'SR-1041', 2, 100000, 'Quiet rooms'],
+    ['SR-1041', '101', 'SR-1041', 2, 0, 'Quiet rooms'],
+    ['SR-1042', 'E8', 'SR-1041', 3, 100000, 'Quiet rooms'],
   ])
   assert.equal(r.data.guests.length, 31)
   assert.deepEqual(made.map((b) => billFor(r.data, b).total), shown.map((b) => b.total))
@@ -152,4 +152,29 @@ test('a new guest is saved with everything typed', () => {
   const next = save({ details: { address: ' 1 Test Road ', email: 'a@example.com', gstin: '', notes: ' Late ' } })
   const g = next.guests.at(-1)!
   assert.deepEqual([g.address, g.email, g.gstin, g.notes], ['1 Test Road', 'a@example.com', undefined, 'Late'])
+})
+
+test('a mobile from another country is kept with its code, and a wrong one is refused', () => {
+  const cases = [['+44 7700 900123', '+447700900123'], ['0044 7700 900123', '+447700900123'], ['+91 55500 00101', '5550000101'], ['0091 5550000101', '5550000101']]
+  for (const [typed, saved] of cases) assert.equal(cleanMobile(typed), saved)
+  for (const good of ['5550000101', '+447700900123', '+6591234567']) assert.ok(isGuestMobile(cleanMobile(good)), good)
+  for (const bad of ['447700900123', '+12', '+91 12345678', '12345', '+']) assert.equal(isGuestMobile(cleanMobile(bad)), false, bad)
+  assert.equal(save({ mobile: '+44 7700 900123' }).guests.at(-1)!.mobile, '+447700900123')
+  assert.deepEqual([fullMobile('5550000101'), fullMobile('+447700900123')], ['+91 5550000101', '+447700900123'])
+})
+
+test('a fifth guest gets an extra bed by itself, and only where one fits', () => {
+  const five: Stay = { ...stay, rooms: 1, unitIds: ['101'], adults: 5, children: 0 }
+  assert.deepEqual(bedsFor(data, five), ['101'])
+  const saved = createStay(data, { ...five, extraBeds: ['101'] })
+  assert.ok(saved.ok && saved.data.bookings.at(-1)!.extraBedPerNight === 100000)
+  assert.deepEqual(bedsFor(data, { ...five, adults: 6 }), [])
+  assert.deepEqual(bedsFor(data, { ...five, adults: 2, extraBeds: ['101', 'E8'] }), ['101'])
+  assert.deepEqual(bedsFor(data, { ...stay, adults: 8, children: 1 }), ['101'])
+  const bed = data.roomSpecs.find((s) => s.extraBed)!.id
+  const marked = { ...data, units: data.units.map((u) => (u.id === 'E8' ? { ...u, specIds: [bed] } : u)) }
+  assert.deepEqual(bedsFor(marked, five), [])
+  assert.deepEqual(bedsFor(marked, { ...stay, adults: 8, children: 1 }), ['E8'])
+  const refusedBed = createStay(marked, { ...five, extraBeds: ['101'] })
+  assert.match(refusedBed.ok ? '' : refusedBed.reason, /does not fit in 101/)
 })

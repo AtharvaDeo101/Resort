@@ -1,5 +1,7 @@
 // The scanned pictures. They are too big for the storage used by the records, so they have their own.
-// They stay in this browser on this computer, as the records do.
+// They are kept where the records are: in the shared database's private storage, or in this browser on this computer.
+
+import { downloadScan, downloadScans, isShared, removeScans, scanKeys, uploadScans } from './cloud.ts'
 
 const STORE = 'pages'
 
@@ -27,13 +29,40 @@ async function change(work: (store: IDBObjectStore) => void): Promise<void> {
   }
 }
 
-/** All of them, or none. */
-export const saveImages = (images: { key: string; image: Blob }[]) =>
-  change((store) => images.forEach(({ key, image }) => store.put(image, key)))
+/** Fails unless every one is stored. */
+export async function saveImages(images: { key: string; image: Blob }[]): Promise<void> {
+  if (isShared) await uploadScans(images)
+  else await change((store) => images.forEach(({ key, image }) => store.put(image, key)))
+}
 
-export const removeImages = (keys: string[]) => change((store) => keys.forEach((key) => store.delete(key)))
+export const removeImages = (keys: string[]): Promise<void> =>
+  isShared ? removeScans(keys) : change((store) => keys.forEach((key) => store.delete(key)))
+
+export const imageKeys = async (): Promise<string[]> => (isShared ? scanKeys() : (await allImages()).map((i) => i.key))
+
+/** For a backup, and for putting one back. */
+export async function allImages(): Promise<{ key: string; image: Blob }[]> {
+  if (isShared) return downloadScans(await scanKeys())
+  const db = await database()
+  try {
+    return await new Promise((resolve, reject) => {
+      const images: { key: string; image: Blob }[] = []
+      const request = db.transaction(STORE).objectStore(STORE).openCursor()
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) return resolve(images)
+        images.push({ key: String(cursor.key), image: cursor.value })
+        cursor.continue()
+      }
+      request.onerror = () => reject(request.error)
+    })
+  } finally {
+    db.close()
+  }
+}
 
 export async function loadImage(key: string): Promise<Blob | undefined> {
+  if (isShared) return downloadScan(key)
   const db = await database()
   try {
     return await new Promise((resolve, reject) => {

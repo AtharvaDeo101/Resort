@@ -10,6 +10,8 @@ import {
   occupant,
   repairToday,
   type RoomStatus,
+  expectedTonight,
+  hasStatus,
   roomStatus,
   roomStatuses,
   roomTypeOf,
@@ -24,7 +26,7 @@ import { type ScreenProps, useAction } from './props.ts'
 export default function Rooms(props: ScreenProps) {
   const { data, save, params } = props
   const [blocking, setBlocking] = useState<string | null>(null)
-  const count = (status: RoomStatus) => data.units.filter((u) => roomStatus(data, u.id) === status).length
+  const count = (status: RoomStatus) => data.units.filter((u) => hasStatus(data, u.id, status)).length
 
   // Home opens this screen with a status or a room already picked
   // Nothing ticked in a group means everything in it
@@ -37,7 +39,7 @@ export default function Rooms(props: ScreenProps) {
     (u) =>
       u.id.toLowerCase().includes(number.trim().toLowerCase()) &&
       (!types.length || types.includes(roomTypeOf(data, u.id).name)) &&
-      (!ticked.length || ticked.includes(roomStatus(data, u.id))) &&
+      (!ticked.length || ticked.some((s) => hasStatus(data, u.id, s as RoomStatus))) &&
       specs.every((s) => specsOf(data, u.id).includes(s)),
   )
 
@@ -74,7 +76,7 @@ export default function Rooms(props: ScreenProps) {
             <Ticks
               title="Room status"
               options={roomStatuses}
-              all={data.units.map((u) => roomStatus(data, u.id))}
+              all={data.units.flatMap((u) => roomStatuses.filter((s) => hasStatus(data, u.id, s)))}
               ticked={ticked}
               onChange={setTicked}
             />
@@ -137,14 +139,17 @@ function UnitCard({ data, save, go, unit, onBlock }: ScreenProps & { unit: Unit;
   const ready = status === 'Available' || status === 'Booked'
   const guest = occupant(data, unit.id)
   const repair = repairToday(data, unit.id)
-  const arrival = data.bookings.find((b) => b.unitId === unit.id && b.status === 'Confirmed' && b.checkIn === today)
+  const arrival = expectedTonight(data, unit.id)
   const planned = data.repairBlocks.filter((r) => r.unitId === unit.id && r.from > today)
 
   return (
     <li className={`flex flex-col gap-2 rounded-xl border p-3 shadow-box ${roomBox[status]}`}>
       <div className="flex items-center justify-between">
         <h3 className="text-lg font-semibold text-stone-900">{unit.id}</h3>
-        <RoomLabel state={status} />
+        <span className="flex gap-1">
+          {status !== 'Booked' && hasStatus(data, unit.id, 'Booked') && <RoomLabel state="Booked" />}
+          <RoomLabel state={status} />
+        </span>
       </div>
       <Specs names={specsOf(data, unit.id)} />
       <div className="flex-1 text-sm">
@@ -199,9 +204,9 @@ function BlockPopup({ data, save, unitId, onClose }: BlockPopupProps) {
   const [from, setFrom] = useState(today)
   const [to, setTo] = useState(addDays(today, 1))
   const [reason, setReason] = useState('')
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (action.run(blockForRepair(data, unitId, from, to, reason))) onClose()
+    if (await action.run(blockForRepair(data, unitId, from, to, reason))) onClose()
   }
   return (
     <Popup title={`Block ${unitId} for repair`} onClose={onClose}>

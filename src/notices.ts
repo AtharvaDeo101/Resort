@@ -2,7 +2,7 @@ import { can, guestName, money, roomState, todaySummary } from './rules.ts'
 import type { Booking, Data, Role, ScreenName } from './types.ts'
 
 export type Notice = {
-  kind: 'arrivals' | 'rooms' | 'departures' | 'dues' | 'refunds' | 'occupied' | 'money'
+  kind: 'arrivals' | 'rooms' | 'departures' | 'dues' | 'refunds' | 'corrections' | 'occupied' | 'money'
   title: string
   body: string
   time: string
@@ -63,6 +63,14 @@ export function todayNotices(data: Data, role: Role): Notice[] {
       kind: 'refunds',
       title: `${count(s.refundsWaiting.length, 'refund')} waiting for you`,
       body: `${money(sum(s.refundsWaiting))} to approve or reject`,
+      time: 'Now',
+      to: 'home',
+    })
+  if (can(role, 'approve corrections') && s.correctionsWaiting.length)
+    notices.push({
+      kind: 'corrections',
+      title: `${count(s.correctionsWaiting.length, 'correction')} waiting for you`,
+      body: list(s.correctionsWaiting.map((c) => `${c.bookingId}: ${c.what}, ${money(c.amount)}`)),
       time: 'Now',
       to: 'home',
     })

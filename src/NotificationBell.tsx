@@ -1,4 +1,4 @@
-import { BedDouble, Bell, CircleAlert, IndianRupee, LogIn, LogOut, type LucideIcon, RotateCcw, Wallet } from 'lucide-react'
+import { BedDouble, Bell, CircleAlert, IndianRupee, LogIn, LogOut, type LucideIcon, PencilLine, RotateCcw, Wallet } from 'lucide-react'
 import { useState } from 'react'
 import NotificationStack from '@/components/kokonutui/notification-stack.tsx'
 import { useHoverOpen } from './hoverOpen.ts'
@@ -11,6 +11,7 @@ const icons: Record<Notice['kind'], [LucideIcon, string]> = {
   departures: [LogOut, 'bg-primary-dark text-white'],
   dues: [IndianRupee, 'bg-red-700 text-white'],
   refunds: [RotateCcw, 'bg-secondary text-primary-dark'],
+  corrections: [PencilLine, 'bg-secondary text-primary-dark'],
   occupied: [BedDouble, 'bg-sky-700 text-white'],
   money: [Wallet, 'bg-emerald-700 text-white'],
 }

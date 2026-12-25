@@ -43,7 +43,7 @@ export function GuestFields({ value, onChange }: { value: GuestText; onChange: (
 
 type Props = {
   data: Data
-  save: (next: Data) => boolean
+  save: (next: Data) => Promise<boolean>
   guest: Guest
   onSaved?: (mobile: string) => void
   onCancel?: () => void
@@ -62,8 +62,8 @@ export function EditGuest({ data, save, guest, onSaved, onCancel }: Props) {
   }
   const [text, setText] = useState(start)
   const changed = JSON.stringify(text) !== JSON.stringify(start)
-  const submit = () => {
-    if (action.run(saveGuest(data, guest.id, text))) onSaved?.(text.mobile)
+  const submit = async () => {
+    if (await action.run(saveGuest(data, guest.id, text))) onSaved?.(text.mobile)
   }
   return (
     <div

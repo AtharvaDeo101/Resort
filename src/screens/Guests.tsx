@@ -111,7 +111,7 @@ function GuestList({ data, go }: ScreenProps) {
   )
 }
 
-function GuestPage({ data, go, save, guest }: ScreenProps & { guest: Guest }) {
+function GuestPage({ data, role, go, save, guest }: ScreenProps & { guest: Guest }) {
   const { staying, upcoming, past, notStayed, spent } = guestHistory(data, guest.id)
   const scans = data.idDocuments.filter((d) => d.guestId === guest.id)
   const groups: [string, Booking[]][] = [
@@ -175,7 +175,7 @@ function GuestPage({ data, go, save, guest }: ScreenProps & { guest: Guest }) {
           </Card>
           {scans.length > 0 && (
             <Card title="Scanned IDs" aside={scans.length}>
-              <IdDocuments data={data} save={save} documents={scans} withBooking />
+              <IdDocuments data={data} role={role} save={save} documents={scans} withBooking />
             </Card>
           )}
           <Card title="Guest details">

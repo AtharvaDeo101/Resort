@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from 'react'
 import { GuestListPage } from '../filters.tsx'
+import { type PastId, pastIds } from '../guests.ts'
 import { IdDocuments, ScanPopup } from '../IdScan.tsx'
 import {
   addPayment,
@@ -15,8 +16,10 @@ import {
   money,
   occupant,
   parseRupees,
+  requiredSides,
   roomState,
   roomTypeOf,
+  saveIdDocument,
   shortDate,
   specsOf,
 } from '../rules.ts'
@@ -151,7 +154,7 @@ function Arrival(props: ScreenProps & { booking: Booking }) {
 function RoomProblem({ data, save, go, booking: b, refusal }: ScreenProps & { booking: Booking; refusal: string }) {
   const action = useAction(save)
   const inRoom = occupant(data, b.unitId)
-  const swaps = freeUnits(data, b.checkIn, b.checkOut, b.adults + b.children, b.id).filter(
+  const swaps = freeUnits(data, b.checkIn, b.checkOut, b.adults + b.children, b.id, b.extraBedPerNight > 0).filter(
     (u) => u.id !== b.unitId && roomState(data, u.id) === 'Clean',
   )
   return (
@@ -189,7 +192,7 @@ const scansOf = ({ data, booking: b }: Pick<ScreenProps, 'data'> & { booking: Bo
 
 /** After check-in, for an ID that was not scanned then. */
 function ScannedIds(props: ScreenProps & { booking: Booking }) {
-  const { data, save, booking: b } = props
+  const { data, role, save, booking: b } = props
   const [scanning, setScanning] = useState<number>()
   const given = data.guestIds.filter((g) => g.bookingId === b.id)
   const nameOf = (adult: number) => given[adult]?.name ?? (adult === 0 ? guestName(data, b.guestId) : '')
@@ -207,7 +210,7 @@ function ScannedIds(props: ScreenProps & { booking: Booking }) {
                 Scan ID
               </Button>
             </div>
-            <IdDocuments data={data} save={save} documents={scansOf(props, i)} />
+            <IdDocuments data={data} role={role} save={save} documents={scansOf(props, i)} />
           </li>
         ))}
       </ul>
@@ -227,15 +230,28 @@ function ScannedIds(props: ScreenProps & { booking: Booking }) {
   )
 }
 
-function IdForm({ data, save, booking: b, blocked }: ScreenProps & { booking: Booking; blocked: boolean }) {
+const samePerson = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+function IdForm({ data, role, save, booking: b, blocked }: ScreenProps & { booking: Booking; blocked: boolean }) {
   const action = useAction(save)
+  // Known from earlier stays, so a returning guest's ID is only checked, not typed again
+  const [past] = useState(() => pastIds(data, b))
   const [ids, setIds] = useState(() =>
-    Array.from({ length: b.adults }, (_, i) => ({
-      name: i === 0 ? guestName(data, b.guestId) : '',
-      idType: 'Aadhaar' as IdType,
-      last4: '',
-    })),
+    Array.from({ length: b.adults }, (_, i) => {
+      const name = i === 0 ? guestName(data, b.guestId) : ''
+      const known = past.find((p) => samePerson(p.name, name))
+      return { name, idType: known?.idType ?? ('Aadhaar' as IdType), last4: known?.last4 ?? '' }
+    }),
   )
+  const knownAs = (id: (typeof ids)[number]) =>
+    past.find((p) => samePerson(p.name, id.name) && p.idType === id.idType && p.last4 === id.last4)
+  const others = past.filter((p) => !ids.some((id) => samePerson(id.name, p.name)))
+  /** The pictures already saved, under this booking too. */
+  const reuseScan = ({ name, idType, scan }: PastId, adult: number) => {
+    const sides = requiredSides(data.settings, idType)
+    const pages = scan!.pages.filter((p) => sides.includes(p.side))
+    action.run(saveIdDocument(data, { bookingId: b.id, adult, name, idType, pages }))
+  }
   const [scanning, setScanning] = useState<number>()
   const change = (index: number, next: Partial<(typeof ids)[number]>) => {
     action.setError('')
@@ -270,10 +286,30 @@ function IdForm({ data, save, booking: b, blocked }: ScreenProps & { booking: Bo
                 />
               </Field>
             </div>
-            <IdDocuments data={data} save={save} documents={scansOf({ data, booking: b }, i)} />
-            <Button className="mt-2" aria-label={`Scan ID of adult ${i + 1}`} onClick={() => setScanning(i)}>
-              Scan ID
-            </Button>
+            {knownAs(id) && (
+              <p className="mt-2 text-sm text-stone-600">
+                From the stay of {shortDate(knownAs(id)!.stay.checkIn)} {knownAs(id)!.stay.checkIn.slice(0, 4)}. Check it against the ID.
+              </p>
+            )}
+            {!id.name.trim() && others.length > 0 && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="text-sm text-stone-600">Stayed before:</span>
+                {others.slice(0, 6).map((p) => (
+                  <Button key={p.name} onClick={() => change(i, { name: p.name, idType: p.idType, last4: p.last4 })}>
+                    {p.name}
+                  </Button>
+                ))}
+              </div>
+            )}
+            <IdDocuments data={data} role={role} save={save} documents={scansOf({ data, booking: b }, i)} />
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button aria-label={`Scan ID of adult ${i + 1}`} onClick={() => setScanning(i)}>
+                Scan ID
+              </Button>
+              {knownAs(id)?.scan && scansOf({ data, booking: b }, i).length === 0 && (
+                <Button onClick={() => reuseScan(knownAs(id)!, i)}>Use the scan from {shortDate(knownAs(id)!.scan!.date)}</Button>
+              )}
+            </div>
           </fieldset>
         ))}
         <ErrorNote>{action.error}</ErrorNote>

@@ -30,9 +30,9 @@ function SpecList(props: Props) {
   const close = () => setOpen(undefined)
   const having = (spec: RoomSpec) => data.units.filter((u) => u.specIds.includes(spec.id)).length
 
-  const add = (e: FormEvent) => {
+  const add = async (e: FormEvent) => {
     e.preventDefault()
-    if (action.run(saveSpec(data, { id: '', name }, role))) setName('')
+    if (await action.run(saveSpec(data, { id: '', name }, role))) setName('')
   }
   return (
     <Card title="Room specifications" aside={data.roomSpecs.length}>
@@ -76,9 +76,9 @@ function SpecList(props: Props) {
       {open?.kind === 'delete' && (
         <Popup title={`Delete ${open.spec.name}?`} onClose={close}>
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault()
-              if (action.run(removeSpec(data, open.spec.id, role))) close()
+              if (await action.run(removeSpec(data, open.spec.id, role))) close()
             }}
             className="space-y-3"
           >
@@ -97,9 +97,9 @@ function RenamePopup({ data, role, save, spec, onClose }: Props & { spec: RoomSp
   return (
     <Popup title={`Rename ${spec.name}`} onClose={onClose}>
       <form
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault()
-          if (action.run(saveSpec(data, { id: spec.id, name }, role))) onClose()
+          if (await action.run(saveSpec(data, { id: spec.id, name }, role))) onClose()
         }}
         className="space-y-3"
       >
@@ -123,9 +123,9 @@ function SpecRoomsPopup({ data, role, save, spec, onClose }: Props & { spec: Roo
   return (
     <Popup title={`Rooms with ${spec.name}`} onClose={onClose}>
       <form
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault()
-          if (action.run(setSpecRooms(data, spec.id, ticked, role))) onClose()
+          if (await action.run(setSpecRooms(data, spec.id, ticked, role))) onClose()
         }}
         className="space-y-3"
       >
@@ -229,12 +229,12 @@ function RoomPopup({ data, role, save, unit, onClose }: Props & { unit?: Unit; o
   const [id, setId] = useState('')
   const [typeId, setTypeId] = useState(unit?.roomTypeId ?? data.roomTypes[0].id)
   const [specIds, setSpecIds] = useState(unit?.specIds ?? [])
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
     const result = unit
       ? saveUnit(data, unit.id, { roomTypeId: typeId, specIds }, role)
       : addUnit(data, id, typeId, role, specIds)
-    if (action.run(result)) onClose()
+    if (await action.run(result)) onClose()
   }
   return (
     <Popup title={unit ? `Room ${unit.id}` : 'Add a room'} onClose={onClose}>
@@ -271,7 +271,7 @@ function RoomPopup({ data, role, save, unit, onClose }: Props & { unit?: Unit; o
         <ErrorNote>{action.error}</ErrorNote>
         <div className="flex flex-wrap items-center justify-between gap-2">
           {unit ? (
-            <Button look="danger" onClick={() => action.run(removeUnit(data, unit.id, role)) && onClose()}>
+            <Button look="danger" onClick={async () => (await action.run(removeUnit(data, unit.id, role))) && onClose()}>
               Remove room
             </Button>
           ) : (

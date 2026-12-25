@@ -244,14 +244,14 @@ function AddPopup({ data, role, save, onAdded, onClose }: ScreenProps & { onAdde
     }
     setLoading(false)
   }
-  const submit = (e: FormEvent<HTMLFormElement>) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (loading) return action.setError('The photo is still loading. Try again in a moment')
     const form = new FormData(e.currentTarget)
     const text = (name: string) => String(form.get(name)).trim()
     const whole = (name: string) => (text(name) ? Number(text(name)) : NaN)
     const item = { name: text('name'), unitOfMeasure: text('unit'), lowStockLevel: whole('low'), photo }
-    if (!action.run(addStockItem(data, item, whole('quantity'), role))) return
+    if (!(await action.run(addStockItem(data, item, whole('quantity'), role)))) return
     onAdded(item.name)
     onClose()
   }
@@ -301,9 +301,9 @@ function RecordPopup({ data, role, save, item, onClose }: ScreenProps & { item: 
   const reasons: Reason[] = can(role, 'manage stock') ? ['Used', 'Stock in', 'Damaged'] : ['Used']
   const [reason, setReason] = useState<Reason>('Used')
   const [quantity, setQuantity] = useState('')
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (action.run(recordStock(data, item.id, Number(quantity), reason, role))) onClose()
+    if (await action.run(recordStock(data, item.id, Number(quantity), reason, role))) onClose()
   }
   return (
     <Popup title={`${item.name}: ${stockLeft(data, item.id)} ${item.unitOfMeasure} left`} onClose={onClose}>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { guestHistory, saveGuest } from './guests.ts'
+import { guestHistory, pastIds, saveGuest } from './guests.ts'
 import { sampleData } from './sample.ts'
 
 const data = sampleData('2026-12-23')
@@ -40,4 +40,16 @@ test('mobile, address and email can be corrected, but not into someone already s
   assert.match(same.ok ? '' : same.reason, /already saved/)
   assert.equal(saveGuest(data, 'g2', { name: 'Meera', notes: '', mobile: '123' }).ok, false)
   assert.equal(saveGuest(data, 'g2', { name: 'Meera', notes: '', email: 'x' }).ok, false)
+})
+
+test('a returning guest’s IDs come from the latest stay, once each, with the scan', () => {
+  const next = data.bookings.find((b) => b.guestId === 'g1' && b.status === 'Confirmed')!
+  const latest = data.bookings.find((b) => b.guestId === 'g1' && b.unitId === 'E1')!
+  const own = data.guestIds.find((g) => g.bookingId === latest.id && g.name === 'Aarav Kulkarni')!
+  const scan = { id: 'd1', bookingId: latest.id, guestId: 'g1', adult: 0, name: 'aarav kulkarni', idType: own.idType, date: latest.checkIn, pages: [] }
+  const found = pastIds({ ...data, idDocuments: [scan] }, next)
+  assert.equal(new Set(found.map((f) => f.name)).size, found.length)
+  const me = found.find((f) => f.name === 'Aarav Kulkarni')!
+  assert.deepEqual([me.last4, me.idType, me.stay.id, me.scan?.id], [own.last4, own.idType, latest.id, 'd1'])
+  assert.deepEqual(pastIds(data, data.bookings.find((b) => b.guestId === 'g24')!), [])
 })

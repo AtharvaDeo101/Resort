@@ -2,11 +2,16 @@ import { Check } from 'lucide-react'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import AICheckout from '@/components/kokonutui/ai-checkout.tsx'
 import scene from '../assets/resort.jpg'
+import RoomRings from '../RoomRings.tsx'
+import { loadDraft, saveDraft } from '../data.ts'
 import {
+  badMobile,
+  bedsFor,
   cleanMobile,
   createStay,
   datesRefusal,
   guestsByMobile,
+  isGuestMobile,
   nextBookingId,
   previewBill,
   roomsRefusal,
@@ -23,9 +28,11 @@ import {
   money,
   occupant,
   parseRupees,
+  roomHolds,
   roomRefusal,
   roomTypeOf,
   shortDate,
+  takesExtraBed,
 } from '../rules.ts'
 import type { BookingSource, MealPlan, PaymentMode, ScreenProps } from '../types.ts'
 import { Button, Card, ErrorNote } from '../ui.tsx'
@@ -69,14 +76,42 @@ const startForm = ({ data, params }: Pick<ScreenProps, 'data' | 'params'>) => {
 }
 export type BookingForm = ReturnType<typeof startForm>
 
+type Draft = { form: BookingForm; step: number; filters: typeof noFilters }
+
+/** What was typed before leaving this screen, unless a guest, room or date was just picked for a new one. */
+function openDraft({ data, params }: Pick<ScreenProps, 'data' | 'params'>): Draft | null {
+  const draft = Object.keys(params).length ? null : loadDraft<Draft>()
+  if (!draft) return null
+  const fresh = startForm({ data, params })
+  const form = { ...fresh, ...draft.form }
+  // Left since an earlier day
+  if (form.checkIn < fresh.checkIn) Object.assign(form, { checkIn: fresh.checkIn, checkOut: fresh.checkOut })
+  return { ...draft, form }
+}
+
 export default function NewBooking({ data, params, go, save }: ScreenProps) {
   const today = data.settings.demoDate
   const { extras, discountLimit } = data.settings
   const action = useAction(save)
-  const [form, setForm] = useState(() => startForm({ data, params }))
+  const [draft] = useState(() => openDraft({ data, params }))
+  const [form, setForm] = useState(() => draft?.form ?? startForm({ data, params }))
   // Kept here, so they are still set on coming back to the rooms
-  const [filters, setFilters] = useState(noFilters)
-  const [step, setStep] = useState(0)
+  const [filters, setFilters] = useState(draft?.filters ?? noFilters)
+  const [step, setStep] = useState(draft?.step ?? 0)
+  const [resumed, setResumed] = useState(draft !== null)
+  const untouched = useRef(JSON.stringify(startForm({ data, params })))
+  useEffect(() => {
+    if (JSON.stringify(form) !== untouched.current) saveDraft({ form, step, filters })
+  }, [form, step, filters])
+  const startAgain = () => {
+    const fresh = startForm({ data, params })
+    untouched.current = JSON.stringify(fresh)
+    setForm(fresh)
+    setFilters(noFilters)
+    setStep(0)
+    setResumed(false)
+    action.setError('')
+  }
   const heading = useRef<HTMLHeadingElement>(null)
   const top = useRef<HTMLDivElement>(null)
 
@@ -86,24 +121,28 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
   }
 
   const mobile = cleanMobile(form.mobile)
-  const matches = /^\d{10}$/.test(mobile) ? guestsByMobile(data, mobile) : []
+  const matches = isGuestMobile(mobile) ? guestsByMobile(data, mobile) : []
   const guest = form.isNew ? undefined : (matches.find((g) => g.id === form.guestId) ?? (matches.length === 1 ? matches[0] : undefined))
 
   const discount = form.discount.trim() === '' ? 0 : parseRupees(form.discount)
   const advance = form.advance.trim() === '' ? 0 : parseRupees(form.advance)
   const { email, address, gstin, notes } = form
-  const stay: Stay = {
+  const typed: Stay = {
     ...form,
     guestId: guest?.id,
     name: guest ? '' : form.name,
     details: { email, address, gstin, notes },
     discountPerNight: discount ?? 0,
-    extraBeds: form.extraBeds.filter((id) => form.unitIds.includes(id)),
-    extras: extras.map((extra) => ({ extra, quantity: form.quantities[extra.name] ?? 0 })),
+    // No food: a booking started before it was taken off this page may still hold some
+    extras: extras.filter((e) => !e.food).map((extra) => ({ extra, quantity: form.quantities[extra.name] ?? 0 })),
     advance: advance ? { amount: advance, mode: form.mode, reference: form.mode === 'Cash' ? '' : form.reference } : null,
   }
 
-  const largest = Math.max(...data.roomTypes.map((t) => t.maxGuests))
+  // A room can take one guest more than it holds, on an extra bed. That bed is added by itself.
+  const known = form.unitIds.every((id) => data.units.some((u) => u.id === id))
+  const stay: Stay = { ...typed, extraBeds: known ? bedsFor(data, typed) : [] }
+
+  const largest = Math.max(1, ...data.units.map((u) => roomHolds(data, u.id, takesExtraBed(data, u.id))))
   const people = form.adults + form.children
   const badDates = datesRefusal(data, form.checkIn, form.checkOut)
   const freeUntil = (checkOut: string) =>
@@ -114,7 +153,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
   /** Why this step is not finished, or null when it is. */
   const problem = (index: number): string | null => {
     if (index === 0) {
-      if (!/^\d{10}$/.test(mobile)) return 'Enter a 10-digit mobile number'
+      if (!isGuestMobile(mobile)) return badMobile
       if (guest) return null
       if (matches.length && !form.isNew) return 'Choose which guest this is'
       if (!form.name.trim()) return 'Enter the guest’s name'
@@ -163,7 +202,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
     heading.current?.focus({ preventScroll: true })
   }, [step])
 
-  const finish = (then: 'calendar' | 'check-in') => {
+  const finish = async (then: 'calendar' | 'check-in') => {
     const stuck = steps.findIndex((_, i) => problem(i) !== null)
     if (stuck !== -1) {
       setStep(stuck)
@@ -173,10 +212,12 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
     const taken = then === 'check-in' && form.unitIds.find((id) => occupant(data, id))
     if (taken) return action.setError(roomRefusal(data, taken)!)
     const id = nextBookingId(data)
-    if (action.run(createStay(data, stay))) go(then, id)
+    if (!(await action.run(createStay(data, stay)))) return
+    saveDraft(null)
+    go(then, id)
   }
 
-  const shared = { data, form, change }
+  const shared = { data, form, change, beds: stay.extraBeds }
   const price = bills.length > 0 && (
     <Price
       bills={bills}
@@ -190,21 +231,38 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
 
   return (
     <>
-      <div className="relative h-40 overflow-hidden bg-primary-dark md:h-74 xl:h-60">
-        {/* Starts just under the pinned bar, so the sign shows. A mirrored copy fills the strip behind the bar. */}
-        <div className="absolute inset-x-0 top-20 bottom-0 md:top-46 xl:top-32">
-          <img src={scene} alt="" className="absolute size-full -translate-y-full -scale-y-100 object-cover object-[35%_35%]" />
-          <img src={scene} alt="" className="absolute size-full object-cover object-[35%_35%]" />
+      <div className="relative h-40 md:h-74 xl:h-60">
+        {/* Taller than its title: it goes on behind the steps, down to the middle of the first box of the Guest step. */}
+        <div className="absolute inset-x-0 top-0 h-[26.25rem] overflow-hidden bg-primary-dark sm:h-[23.25rem] md:h-[30.75rem] lg:h-[28.25rem] xl:h-[24.75rem]">
+          {/* Starts just under the pinned bar, so the sign shows. A mirrored copy fills the strip behind the bar. */}
+          <div className="absolute inset-x-0 top-20 bottom-0 md:top-46 xl:top-32">
+            <img src={scene} alt="" className="absolute size-full -translate-y-full -scale-y-100 object-cover object-[35%_18%]" />
+            <img src={scene} alt="" className="absolute size-full object-cover object-[35%_18%]" />
+          </div>
+          <div className="absolute inset-0 bg-linear-to-r from-black/75 via-black/45 to-black/10" />
         </div>
-        <div className="absolute inset-0 bg-linear-to-r from-black/75 via-black/45 to-black/10" />
         <div className="relative mx-auto flex h-full max-w-7xl items-center px-4 pt-20 pb-6 text-white md:pt-46 xl:pt-32">
           <h1 className="text-2xl font-bold md:text-4xl">New booking</h1>
+          <RoomRings data={data} byTitle />
         </div>
       </div>
 
       <div ref={top} className="relative mx-auto -mt-5 max-w-7xl scroll-mt-2 space-y-4 px-4 pb-4 text-stone-800">
         <Steps step={step} reached={(i) => i <= step || stuckBefore(i) === -1} open={open} />
 
+        {resumed && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary-100 bg-primary-50 px-4 py-2 text-primary-dark">
+            <span>This is the booking you had started.</span>
+            <Button
+              onClick={() => {
+                saveDraft(null)
+                startAgain()
+              }}
+            >
+              Start again
+            </Button>
+          </div>
+        )}
         <form
           noValidate
           onSubmit={(e: FormEvent) => {
@@ -212,7 +270,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
             if (step === last) finish('calendar')
             else open(step + 1)
           }}
-          className={`grid items-start gap-4 ${step === 0 ? '' : 'lg:grid-cols-[minmax(0,1fr)_19rem]'}`}
+          className={`grid items-start gap-4 pt-6 ${step === 0 ? '' : 'lg:grid-cols-[minmax(0,1fr)_19rem]'}`}
         >
           <div className="min-w-0 space-y-4">
             <h2 ref={heading} tabIndex={-1} className="sr-only">

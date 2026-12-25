@@ -1,4 +1,4 @@
-import { addDays, calculateBill } from './rules.ts'
+import { addDays, calculateBill, closeOldBookings } from './rules.ts'
 import type {
   Booking,
   BookingSource,
@@ -11,6 +11,7 @@ import type {
   ISODate,
   Paise,
   Payment,
+  Resort,
   PaymentMode,
   RoomSpec,
   RoomType,
@@ -50,7 +51,15 @@ export const startingSpecs: RoomSpec[] = [
   'Pool View',
   'Garden View',
   'Extra Bed Available',
-].map((name, i) => ({ id: `x${i + 1}`, name }))
+].map((name, i) => ({ id: `x${i + 1}`, name, ...(name === 'Extra Bed Available' ? { extraBed: true as const } : {}) }))
+
+export const startingResort: Resort = {
+  address: 'Plot No. C-3, MIDC Industrial Area, Chikalthana,\nChhatrapati Sambhajinagar, Maharashtra 431210',
+  phones: ['+91 93593 61415', '0240-2472372 / 73'],
+  email: 'ajmerahotels@gmail.com',
+  tagline: 'The ideal choice for stays and celebrations in Chhatrapati Sambhajinagar.',
+  prefix: 'SR',
+}
 
 /** An Aadhaar card has the address on the back. The owner turns on any others in Settings. */
 export const startingTwoSided: IdType[] = ['Aadhaar']
@@ -214,6 +223,7 @@ export function sampleData(today: ISODate): Data {
 
   const settings: Settings = {
     resortName: 'Sagar Resort',
+    resort: startingResort,
     demoDate: today,
     roomGstLow: 5,
     roomGstHigh: 18,
@@ -312,7 +322,8 @@ export function sampleData(today: ISODate): Data {
     active: name !== 'Vijay Dalvi',
   }))
 
-  return structuredClone({
+  const data: Data = {
+    log: [],
     settings,
     roomTypes,
     roomSpecs: startingSpecs,
@@ -334,5 +345,6 @@ export function sampleData(today: ISODate): Data {
     staff,
     // 8 of the 9 active staff are present today
     attendance: staff.filter((p) => p.active).map((p) => ({ staffId: p.id, date: today, present: p.name !== 'Prakash Koli' })),
-  })
+  }
+  return structuredClone(closeOldBookings(data))
 }

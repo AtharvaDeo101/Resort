@@ -7,9 +7,11 @@ import { roomBox } from '../roomLook.ts'
 import {
   billFor,
   can,
+  decideCorrection,
   decideRefund,
   expectedTonight,
   guestName,
+  hasStatus,
   markRoom,
   money,
   monthRevenue,
@@ -22,6 +24,7 @@ import {
   shortDate,
   startCleaning,
   todaySummary,
+  type WaitingCorrection,
 } from '../rules.ts'
 import type { Booking, Data, Payment, PaymentMode, ScreenName } from '../types.ts'
 import { Button, Card, ErrorNote, Label, Page, RoomLabel } from '../ui.tsx'
@@ -42,7 +45,9 @@ const actions: { label: string; icon: LucideIcon; to: ScreenName; details?: Reco
 export default function Home({ data, role, save, go }: ScreenProps) {
   const s = todaySummary(data)
   const today = data.settings.demoDate
-  const having = (status: RoomStatus) => data.units.filter((u) => roomStatus(data, u.id) === status).length
+  const having = (status: RoomStatus) => data.units.filter((u) => hasStatus(data, u.id, status)).length
+  const notReady = data.units.filter((u) => hasStatus(data, u.id, 'Booked') && roomStatus(data, u.id) !== 'Booked').length
+  const share = s.units ? Math.round((s.occupied / s.units) * 100) : 0
   const dues = s.dues.reduce((n, d) => n + d.balance, 0)
   const neededDirty = s.arrivals.filter((b) => ['Dirty', 'Cleaning'].includes(roomState(data, b.unitId))).length
   const late = (n: number) => (n ? `${n} late` : '')
@@ -50,34 +55,40 @@ export default function Home({ data, role, save, go }: ScreenProps) {
   const lateOut = s.departures.filter((b) => b.checkOut < today).length
   const rooms = (status: RoomStatus) => () => go('rooms', { status })
 
+  // Beside the title on a wide screen, in a row of their own on a smaller one
+  const quickActions = (show: string) => (
+    <nav aria-label="Quick actions" className={`grid-cols-2 gap-2 sm:flex-wrap ${show}`}>
+      {actions.map(({ label, icon: Icon, to, details, main }) => (
+        <Button
+          key={label}
+          look={main ? 'primary' : 'secondary'}
+          className={`inline-flex items-center justify-center gap-2 ${main ? 'max-sm:col-span-2' : 'max-sm:px-2 max-sm:text-sm'}`}
+          onClick={() => go(to, details)}
+        >
+          <Icon aria-hidden className="size-4 shrink-0" />
+          {label}
+        </Button>
+      ))}
+    </nav>
+  )
+
   return (
     <Page
       wide
       title="Home"
       aside={
         <>
-          <span className="text-stone-600 lg:mr-auto lg:ml-2">{formatDate(today)}</span>
-          <nav aria-label="Quick actions" className="grid w-full grid-cols-2 gap-2 sm:flex sm:flex-wrap lg:w-auto">
-            {actions.map(({ label, icon: Icon, to, details, main }) => (
-              <Button
-                key={label}
-                look={main ? 'primary' : 'secondary'}
-                className={`inline-flex items-center justify-center gap-2 ${main ? 'max-sm:col-span-2' : 'max-sm:px-2 max-sm:text-sm'}`}
-                onClick={() => go(to, details)}
-              >
-                <Icon aria-hidden className="size-4 shrink-0" />
-                {label}
-              </Button>
-            ))}
-          </nav>
+          <span className="text-stone-600 sm:mr-auto sm:ml-2">{formatDate(today)}</span>
+          {quickActions('hidden min-[1360px]:flex')}
         </>
       }
     >
+      {quickActions('grid sm:max-[1360px]:flex min-[1360px]:hidden')}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
         <Stat label="Total rooms" value={s.units} note={having('Out of order') ? `${having('Out of order')} out of order` : ''} edge="border-t-primary" onOpen={() => go('rooms')} />
         <Stat label="Available" value={having('Available')} note="Ready to sell" edge="border-t-emerald-500" onOpen={rooms('Available')} />
-        <Stat label="Booked" value={having('Booked')} note="Guest to arrive" edge="border-t-violet-500" onOpen={rooms('Booked')} />
-        <Stat label="Occupied" value={having('Occupied')} note={count(s.guests, 'guest')} edge="border-t-sky-500" onOpen={rooms('Occupied')} />
+        <Stat label="Booked" value={having('Booked')} note={notReady ? `${notReady} not ready` : 'Guest to arrive'} urgent={notReady > 0} edge="border-t-violet-500" onOpen={rooms('Booked')} />
+        <Stat label="Occupied" value={having('Occupied')} note={`${count(s.guests, 'guest')}, ${share}% full`} edge="border-t-sky-500" onOpen={rooms('Occupied')} />
         <Stat
           label="Dirty"
           value={having('Dirty')}
@@ -107,6 +118,9 @@ export default function Home({ data, role, save, go }: ScreenProps) {
 
       {can(role, 'approve refunds') && s.refundsWaiting.length > 0 && (
         <Refunds {...{ data, role, save, go }} waiting={s.refundsWaiting} />
+      )}
+      {can(role, 'approve corrections') && s.correctionsWaiting.length > 0 && (
+        <Corrections {...{ data, role, save, go }} waiting={s.correctionsWaiting} />
       )}
 
       <div className="grid items-start gap-4 lg:grid-cols-[5fr_7fr]">
@@ -172,9 +186,14 @@ function Stat({ label, value, note, edge, urgent, onOpen }: StatProps) {
 function RoomBoard({ data, go }: Pick<ScreenProps, 'data' | 'go'>) {
   const [picked, setPicked] = useState<RoomStatus>()
   const rooms = data.units.map((u) => ({ unit: u, status: roomStatus(data, u.id) }))
-  const listed = rooms.filter((r) => r.status === picked)
+  const listed = rooms.filter((r) => picked && hasStatus(data, r.unit.id, picked))
 
   const detail = (unitId: string) => {
+    const waiting = expectedTonight(data, unitId)
+    if (picked === 'Booked' && waiting) {
+      const status = roomStatus(data, unitId)
+      return `For ${guestName(data, waiting.guestId)}${status === 'Booked' ? '' : `, ${status.toLowerCase()} now`}`
+    }
     const guest = occupant(data, unitId)
     if (guest) return `${guestName(data, guest.guestId)}, until ${shortDate(guest.checkOut)}`
     const repair = repairToday(data, unitId)
@@ -195,7 +214,7 @@ function RoomBoard({ data, go }: Pick<ScreenProps, 'data' | 'go'>) {
             className="flex min-h-11 items-center gap-1.5 rounded-lg border border-stone-300 px-1.5 hover:bg-stone-50 aria-pressed:border-primary aria-pressed:ring-1 aria-pressed:ring-primary"
           >
             <RoomLabel state={status} />
-            <span className="font-semibold tabular-nums">{rooms.filter((r) => r.status === status).length}</span>
+            <span className="font-semibold tabular-nums">{rooms.filter((r) => hasStatus(data, r.unit.id, status)).length}</span>
           </button>
         ))}
       </div>
@@ -260,50 +279,50 @@ function Activities({ data, save, go }: Pick<ScreenProps, 'data' | 'save' | 'go'
     .filter((u) => ['Dirty', 'Cleaning'].includes(roomState(data, u.id)))
     .map((u) => ({ unit: u, next: s.arrivals.find((b) => b.unitId === u.id) }))
     .toSorted((a, b) => Number(!!b.next) - Number(!!a.next))
-  const { occupied, units, guests, dues } = s
-  const share = units ? Math.round((occupied / units) * 100) : 0
+  const { dues } = s
 
+  // Two columns that fill up on their own, so a short list leaves no gap above the next one
   return (
-    <div className="grid items-start gap-4 max-lg:order-first xl:grid-cols-2">
-      <Card title="Upcoming check-ins" aside={s.arrivals.length}>
-        <Rows empty="No one is left to check in today.">
-          {s.arrivals.map((b) => (
-            <Row key={b.id} booking={b} name={guestName(data, b.guestId)} onOpen={() => go('check-in', b.id)}>
-              {b.checkIn < today && <Label tone="red">Due {shortDate(b.checkIn)}</Label>}
-              <RoomLabel state={roomState(data, b.unitId)} />
-            </Row>
-          ))}
-        </Rows>
-      </Card>
-      <Card title="Expected check-outs" aside={s.departures.length}>
-        <Rows empty="No one is left to check out today.">
-          {s.departures.map((b) => {
-            const { balance } = billFor(data, b)
-            return (
-              <Row key={b.id} booking={b} name={guestName(data, b.guestId)} onOpen={() => go('check-out', b.id)}>
-                {b.checkOut < today && <Label tone="red">Due {shortDate(b.checkOut)}</Label>}
-                <span className={`tabular-nums ${balance > 0 ? 'font-semibold text-red-800' : ''}`}>
-                  {balance > 0 ? `${money(balance)} due` : balance < 0 ? `${money(-balance)} to return` : 'Paid'}
-                </span>
+    <div className="grid items-start gap-3 max-lg:order-first xl:grid-cols-2">
+      <div className="min-w-0 space-y-3">
+        <Card title="Upcoming check-ins" aside={s.arrivals.length}>
+          <Rows empty="No one is left to check in today.">
+            {s.arrivals.map((b) => (
+              <Row key={b.id} booking={b} name={guestName(data, b.guestId)} onOpen={() => go('check-in', b.id)}>
+                {b.checkIn < today && <Label tone="red">Due {shortDate(b.checkIn)}</Label>}
+                <RoomLabel state={roomState(data, b.unitId)} />
               </Row>
-            )
-          })}
-        </Rows>
-      </Card>
-      <Card title="Rooms to clean" aside={toClean.length}>
-        <Cleaning data={data} save={save} rooms={toClean} />
-      </Card>
-      <Card title="Guests in the house" aside={`${share}% full`}>
-        <div aria-hidden className="mb-2 h-2 overflow-hidden rounded-full bg-stone-200">
-          <div className="h-full bg-sky-600" style={{ width: `${share}%` }} />
-        </div>
-        <p>
-          {count(guests, 'guest')} in {occupied} of {count(units, 'room')}.
-        </p>
-        <button type="button" className="min-h-11 font-medium text-primary underline" onClick={() => go('check-out')}>
-          {dues.length ? `${count(dues.length, 'room')} with money due` : 'Everyone has paid'}
-        </button>
-      </Card>
+            ))}
+          </Rows>
+        </Card>
+      </div>
+      <div className="min-w-0 space-y-3">
+        <Card
+          title="Expected check-outs"
+          aside={
+            <button type="button" className="font-medium text-primary underline" onClick={() => go('check-out')}>
+              {dues.length ? `${count(dues.length, 'room')} in the house with money due` : 'Everyone in the house has paid'}
+            </button>
+          }
+        >
+          <Rows empty="No one is left to check out today.">
+            {s.departures.map((b) => {
+              const { balance } = billFor(data, b)
+              return (
+                <Row key={b.id} booking={b} name={guestName(data, b.guestId)} onOpen={() => go('check-out', b.id)}>
+                  {b.checkOut < today && <Label tone="red">Due {shortDate(b.checkOut)}</Label>}
+                  <span className={`tabular-nums ${balance > 0 ? 'font-semibold text-red-800' : ''}`}>
+                    {balance > 0 ? `${money(balance)} due` : balance < 0 ? `${money(-balance)} to return` : 'Paid'}
+                  </span>
+                </Row>
+              )
+            })}
+          </Rows>
+        </Card>
+        <Card title="Rooms to clean" aside={toClean.length}>
+          <Cleaning data={data} save={save} rooms={toClean} />
+        </Card>
+      </div>
     </div>
   )
 }
@@ -385,37 +404,72 @@ function Amount({ label, value }: { label: string; value: string }) {
 function Refunds({ data, role, save, go, waiting }: Omit<ScreenProps, 'params'> & { waiting: Payment[] }) {
   const action = useAction(save)
   return (
-    <section aria-label="Refunds waiting for you" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 shadow-box">
-      <ul className="divide-y divide-amber-200">
-        {waiting.map((p) => {
-          const booking = data.bookings.find((b) => b.id === p.bookingId)!
-          return (
-            <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-1">
-              <button
-                type="button"
-                className="flex min-h-11 flex-1 basis-60 flex-wrap items-center gap-x-3 text-left"
-                onClick={() => go('check-out', booking.id)}
-              >
-                <span>
-                  Refund waiting for you: <span className="font-medium text-stone-900 underline">{guestName(data, booking.guestId)}</span>,{' '}
-                  {booking.id}, {booking.status.toLowerCase()}
-                </span>
-                <span className="font-semibold tabular-nums">{money(p.amount)}</span>
-              </button>
-              <div className="flex gap-2">
-                <Button look="primary" onClick={() => action.run(decideRefund(data, p.id, true, role))}>
-                  Approve
-                </Button>
-                <Button look="danger" onClick={() => action.run(decideRefund(data, p.id, false, role))}>
-                  Reject
-                </Button>
-              </div>
-            </li>
-          )
-        })}
-      </ul>
-      <ErrorNote>{action.error}</ErrorNote>
+    <Decisions label="Refunds waiting for you" error={action.error}>
+      {waiting.map((p) => {
+        const booking = data.bookings.find((b) => b.id === p.bookingId)!
+        return (
+          <Decision
+            key={p.id}
+            amount={p.amount}
+            onOpen={() => go('check-out', booking.id)}
+            onDecide={(approve) => action.run(decideRefund(data, p.id, approve, role))}
+          >
+            Refund waiting for you: <span className="font-medium text-stone-900 underline">{guestName(data, booking.guestId)}</span>, {booking.id},{' '}
+            {booking.status.toLowerCase()}
+          </Decision>
+        )
+      })}
+    </Decisions>
+  )
+}
+
+function Corrections({ data, role, save, go, waiting }: Omit<ScreenProps, 'params'> & { waiting: WaitingCorrection[] }) {
+  const action = useAction(save)
+  return (
+    <Decisions label="Corrections waiting for you" error={action.error}>
+      {waiting.map((c) => {
+        const booking = data.bookings.find((b) => b.id === c.bookingId)!
+        return (
+          <Decision
+            key={c.kind + c.id}
+            amount={c.amount}
+            onOpen={() => go('check-out', booking.id)}
+            onDecide={(approve) => action.run(decideCorrection(data, c, approve, role))}
+          >
+            Cancel this entry? <span className="font-medium text-stone-900 underline">{guestName(data, booking.guestId)}</span>, {booking.id}: {c.what}.
+            Reason: {c.reason}
+          </Decision>
+        )
+      })}
+    </Decisions>
+  )
+}
+
+function Decisions({ label, error, children }: { label: string; error: string; children: ReactNode }) {
+  return (
+    <section aria-label={label} className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 shadow-box">
+      <ul className="divide-y divide-amber-200">{children}</ul>
+      <ErrorNote>{error}</ErrorNote>
     </section>
+  )
+}
+
+function Decision(props: { amount: number; onOpen: () => void; onDecide: (approve: boolean) => void; children: ReactNode }) {
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-1 py-1">
+      <button type="button" className="flex min-h-11 flex-1 basis-60 flex-wrap items-center gap-x-3 text-left" onClick={props.onOpen}>
+        <span className="min-w-0 wrap-anywhere">{props.children}</span>
+        <span className="font-semibold tabular-nums">{money(props.amount)}</span>
+      </button>
+      <div className="flex gap-2">
+        <Button look="primary" onClick={() => props.onDecide(true)}>
+          Approve
+        </Button>
+        <Button look="danger" onClick={() => props.onDecide(false)}>
+          Reject
+        </Button>
+      </div>
+    </li>
   )
 }
 

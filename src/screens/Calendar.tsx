@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react'
 import { daysFrom, dayFacts, monthWeeks, type Placed, stack, weekStart } from '../calendar.ts'
+import { getState } from '../data.ts'
 import { addMonths, formatDate, monthName } from '../dates.ts'
 import { addDays, billFor, findClash, guestName, heldUntil, money, nightsBetween, roomTypeOf, shortDate } from '../rules.ts'
 import type { Booking, Data, ISODate, RepairBlock, ScreenProps } from '../types.ts'
@@ -56,7 +57,7 @@ export default function Calendar({ data, role, params, go, save }: ScreenProps) 
   const [wide] = useState(() => matchMedia('(min-width: 64rem)').matches)
   const [date, setDate] = useState(linked?.checkIn ?? today)
   const [miniMonth, setMiniMonth] = useState(date.slice(0, 7))
-  const [view, setView] = useState<View>(wide ? 'Month' : 'Day')
+  const [view, setView] = useState<View>('Rooms')
   const [hidden, setHidden] = useState<Kind[]>([])
   const [hiddenTypes, setHiddenTypes] = useState<string[]>([])
   const [openId, setOpenId] = useState(linked?.id)
@@ -232,9 +233,9 @@ export default function Calendar({ data, role, params, go, save }: ScreenProps) 
           role={role}
           go={go}
           onClose={() => setOpenId(undefined)}
-          save={(result, done) => {
+          save={async (result, done) => {
             if (!result.ok) return result.reason
-            if (!save(result.data)) return 'Not saved. This browser refused to store the change.'
+            if (!(await save(result.data))) return getState().error || 'Not saved. Try again.'
             setNotice(done)
             setOpenId(undefined)
             return ''
