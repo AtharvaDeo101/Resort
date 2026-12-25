@@ -1,12 +1,13 @@
-import { type FormEvent, useState } from 'react'
+import { useState } from 'react'
 import { search } from '../data.ts'
 import { Ticks } from '../filters.tsx'
-import { guestHistory, saveGuest } from '../guests.ts'
+import { EditGuest } from '../GuestForm.tsx'
+import { guestHistory } from '../guests.ts'
+import { IdDocuments } from '../IdScan.tsx'
 import { usePages } from '../pages.ts'
 import { billFor, money, roomTypeOf, shortDate } from '../rules.ts'
 import type { Booking, Guest, ScreenProps } from '../types.ts'
-import { Button, Card, ErrorNote, Field, Input, Label, Page, PageButtons } from '../ui.tsx'
-import { useAction } from './props.ts'
+import { Button, Card, Field, Input, Label, Page, PageButtons } from '../ui.tsx'
 
 export default function Guests(props: ScreenProps) {
   const guest = props.data.guests.find((g) => g.id === props.params.guest)
@@ -112,6 +113,7 @@ function GuestList({ data, go }: ScreenProps) {
 
 function GuestPage({ data, go, save, guest }: ScreenProps & { guest: Guest }) {
   const { staying, upcoming, past, notStayed, spent } = guestHistory(data, guest.id)
+  const scans = data.idDocuments.filter((d) => d.guestId === guest.id)
   const groups: [string, Booking[]][] = [
     ['Staying now', staying],
     ['Upcoming', upcoming],
@@ -171,41 +173,16 @@ function GuestPage({ data, go, save, guest }: ScreenProps & { guest: Guest }) {
               New booking
             </Button>
           </Card>
-          <DetailsForm data={data} save={save} guest={guest} />
+          {scans.length > 0 && (
+            <Card title="Scanned IDs" aside={scans.length}>
+              <IdDocuments data={data} save={save} documents={scans} withBooking />
+            </Card>
+          )}
+          <Card title="Guest details">
+            <EditGuest key={JSON.stringify(guest)} data={data} save={save} guest={guest} />
+          </Card>
         </div>
       </div>
     </Page>
-  )
-}
-
-function DetailsForm({ data, save, guest }: Pick<ScreenProps, 'data' | 'save'> & { guest: Guest }) {
-  const action = useAction(save)
-  const [name, setName] = useState(guest.name)
-  const [notes, setNotes] = useState(guest.notes)
-  const changed = name.trim() !== guest.name || notes.trim() !== guest.notes
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    action.run(saveGuest(data, guest.id, { name, notes }))
-  }
-  return (
-    <Card title="Name and notes">
-      <form onSubmit={submit} className="space-y-3">
-        <Field label="Name">
-          <Input autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label="Notes">
-          <textarea
-            rows={3}
-            className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-base text-stone-900"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-          />
-        </Field>
-        <ErrorNote>{action.error}</ErrorNote>
-        <Button type="submit" className="w-full" disabled={!changed}>
-          Save
-        </Button>
-      </form>
-    </Card>
   )
 }

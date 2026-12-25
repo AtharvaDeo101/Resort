@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { GuestListPage } from '../filters.tsx'
+import PrintedInvoice from '../Invoice.tsx'
+import { loadInvoiceFont } from '../invoiceFont.ts'
 import {
   addCharge,
   addDays,
@@ -12,7 +13,9 @@ import {
   checkOutRefusal,
   earlyCheckOut,
   freeUnits,
+  groupOf,
   guestName,
+  invoiceTitle,
   leaveEarly,
   money,
   nightsBetween,
@@ -21,9 +24,11 @@ import {
   requestRefund,
   roomState,
   roomTypeOf,
+  saveInvoiceDetails,
   shortDate,
+  specsOf,
 } from '../rules.ts'
-import type { Booking, Data, Paise, PaymentMode } from '../types.ts'
+import type { Booking, Data, Guest, Paise, PaymentMode } from '../types.ts'
 import { Button, Card, ErrorNote, Field, Input, Label, Page, Select } from '../ui.tsx'
 import { type ScreenProps, useAction } from './props.ts'
 
@@ -80,6 +85,7 @@ function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Bo
   const refusal = checkOutRefusal(data, booking.id)
   const staying = booking.status === 'Checked-in'
   const open = staying || booking.status === 'Confirmed'
+  const guest = data.guests.find((g) => g.id === booking.guestId)!
 
   return (
     <Page
@@ -88,10 +94,17 @@ function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Bo
     >
       <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
         <Card title={`Bill for ${booking.id}`} aside={booking.status}>
+          {booking.requests && (
+            <p className="mb-3">
+              <span className="font-semibold">Requests:</span> {booking.requests}
+            </p>
+          )}
+          {booking.groupId && <GroupBills data={data} booking={booking} go={go} />}
           <BillLines data={data} booking={booking} bill={bill} />
-          <Button className="mt-4 w-full" onClick={() => window.print()}>
-            Print bill
+          <Button className="mt-4 w-full" onClick={() => printInvoice(booking)}>
+            Print or download {invoiceTitle(booking).toLowerCase()}
           </Button>
+          <p className="mt-2 text-center text-sm text-stone-600">For a PDF, choose “Save as PDF” as the printer.</p>
         </Card>
 
         <div className="space-y-4">
@@ -136,10 +149,32 @@ function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Bo
           )}
           {open && <ChargeForm key={`charge-${data.charges.length}`} data={data} booking={booking} save={save} />}
           {staying && <StayForm key={`${booking.unitId}-${booking.checkOut}`} data={data} booking={booking} save={save} />}
+          <InvoiceForm key={JSON.stringify([guest.address, guest.email, guest.gstin])} data={data} guest={guest} save={save} />
         </div>
       </div>
-      <PrintedBill data={data} booking={booking} bill={bill} />
+      <PrintedInvoice data={data} booking={booking} bill={bill} />
     </Page>
+  )
+}
+
+/** Each room of a group has its own bill. These open the others. */
+function GroupBills({ data, booking, go }: Pick<ScreenProps, 'data' | 'go'> & { booking: Booking }) {
+  const rooms = groupOf(data, booking)
+  const due = rooms.reduce((n, b) => n + billFor(data, b).balance, 0)
+  return (
+    <div className="mb-3 rounded-lg bg-primary-50 p-3 text-sm text-primary-dark">
+      <p className="mb-2">
+        {rooms.length} rooms booked together, {due > 0 ? `${money(due)} due in all` : due < 0 ? `${money(-due)} to return in all` : 'all paid'}.
+        Each room has its own bill.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {rooms.map((b) => (
+          <Button key={b.id} disabled={b.id === booking.id} onClick={() => go('check-out', b.id)}>
+            {b.unitId}
+          </Button>
+        ))}
+      </div>
+    </div>
   )
 }
 
@@ -191,7 +226,7 @@ function BillLines({ data, booking, bill }: { data: Data; booking: Booking; bill
           if (p.kind === 'Received') return <Line key={p.id} label={`Paid: ${how}`} amount={-p.amount} />
           if (p.approval === 'Approved') return <Line key={p.id} label={`Returned: ${how}`} amount={p.amount} />
           return (
-            <p key={p.id} className="py-1.5 text-stone-600 print:hidden">
+            <p key={p.id} className="py-1.5 text-stone-600">
               Refund of {money(p.amount)} {p.approval === 'Requested' ? 'is waiting for the owner' : 'was rejected'}
             </p>
           )
@@ -202,24 +237,47 @@ function BillLines({ data, booking, bill }: { data: Data; booking: Booking; bill
   )
 }
 
-/** Sits outside the app, so printing shows only the bill whatever screen is around it. */
-function PrintedBill(props: { data: Data; booking: Booking; bill: Bill }) {
-  const { data, booking } = props
-  return createPortal(
-    <div className="hidden text-sm text-black print:block">
-      <style>{'@page { size: A4; margin: 15mm } @media print { #root { display: none } }'}</style>
-      <p className="mb-4 border-2 border-black py-2 text-center font-bold">DEMO, NOT A TAX INVOICE</p>
-      <h1 className="text-xl font-bold">{data.settings.resortName}</h1>
-      <p className="mt-2">
-        Booking {booking.id}, unit {booking.unitId}
-      </p>
-      <p>{guestName(data, booking.guestId)}</p>
-      <p className="mb-4">
-        {shortDate(booking.checkIn)} to {shortDate(booking.checkOut)}, {booking.adults} adults, {booking.children} children
-      </p>
-      <BillLines {...props} />
-    </div>,
-    document.body,
+/** "Save as PDF" suggests the page title as the file name, so name the invoice while printing. */
+async function printInvoice(booking: Booking) {
+  await loadInvoiceFont()
+  const title = document.title
+  document.title = `${invoiceTitle(booking)} ${booking.id}`
+  addEventListener('afterprint', () => (document.title = title), { once: true })
+  window.print()
+}
+
+function InvoiceForm({ data, guest, save }: { data: Data; guest: Guest; save: (next: Data) => void }) {
+  const action = useAction(save)
+  const [address, setAddress] = useState(guest.address ?? '')
+  const [email, setEmail] = useState(guest.email ?? '')
+  const [gstin, setGstin] = useState(guest.gstin ?? '')
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    action.run(saveInvoiceDetails(data, guest.id, { address, email, gstin }))
+  }
+  return (
+    <Card title="Invoice details" aside="Optional">
+      <form onSubmit={submit} noValidate className="space-y-3">
+        <Field label="Guest address">
+          <Input autoComplete="off" value={address} onChange={(e) => setAddress(e.target.value)} />
+        </Field>
+        <Field label="Guest email">
+          <Input type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        <Field label="Guest GSTIN">
+          <Input autoComplete="off" autoCapitalize="characters" value={gstin} onChange={(e) => setGstin(e.target.value)} />
+        </Field>
+        <p className="text-sm text-stone-600">Printed on all of this guest’s invoices.</p>
+        <ErrorNote>{action.error}</ErrorNote>
+        <Button
+          type="submit"
+          className="w-full"
+          disabled={address === (guest.address ?? '') && email === (guest.email ?? '') && gstin === (guest.gstin ?? '')}
+        >
+          Save invoice details
+        </Button>
+      </form>
+    </Card>
   )
 }
 
@@ -364,7 +422,7 @@ function StayForm({ data, booking, save }: { data: Data; booking: Booking; save:
             <div className="flex flex-wrap gap-2">
               {offered.map((unitId) => (
                 <Button key={unitId} onClick={() => action.run(changeStay(data, booking.id, { unitId, checkOut: until }))}>
-                  {unitId}
+                  {[unitId, ...specsOf(data, unitId)].join(', ')}
                 </Button>
               ))}
             </div>

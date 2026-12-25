@@ -48,7 +48,7 @@ export function dayFacts(data: Data, bookings: Booking[], date: ISODate) {
 }
 
 /**
- * Rooms guests slept in each night, for whole weeks up to today. Today counts everyone in the house now, as the Today
+ * Rooms guests slept in each night, for whole weeks up to today. Today counts everyone in the house now, as the Home
  * screen does. Only guests who really came count, so no-shows and arrivals still to come are left out.
  */
 export function roomsInUse(data: Data, weeks: number): { date: ISODate; rooms: number }[] {

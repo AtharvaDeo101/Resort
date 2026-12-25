@@ -12,6 +12,7 @@ import type {
   Paise,
   Payment,
   PaymentMode,
+  RoomSpec,
   RoomType,
   Settings,
   StockMovement,
@@ -33,13 +34,26 @@ const roomTypes: RoomType[] = [
 ]
 
 const bonfire: Extra = { name: 'Bonfire', price: rs(800), gstRate: 18 }
-const dinner: Extra = { name: 'Dinner', price: rs(600), gstRate: 18 }
+const dinner: Extra = { name: 'Dinner', price: rs(600), gstRate: 18, food: true }
 const extras: Extra[] = [
   bonfire,
   dinner,
-  { name: 'Lunch', price: rs(500), gstRate: 18 },
+  { name: 'Lunch', price: rs(500), gstRate: 18, food: true },
   { name: 'Laundry', price: rs(300), gstRate: 18 },
 ]
+
+// Which rooms have which is for the owner to fill in, so no sample room has any.
+export const startingSpecs: RoomSpec[] = [
+  'Corner Room',
+  'Window Room',
+  'Balcony Room',
+  'Pool View',
+  'Garden View',
+  'Extra Bed Available',
+].map((name, i) => ({ id: `x${i + 1}`, name }))
+
+/** An Aadhaar card has the address on the back. The owner turns on any others in Settings. */
+export const startingTwoSided: IdType[] = ['Aadhaar']
 
 const numbered = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `${prefix}${i + 1}`)
 const unitIds = [
@@ -207,6 +221,7 @@ export function sampleData(today: ISODate): Data {
     discountLimit: 15,
     extraBedPrice: rs(1000),
     extras,
+    twoSidedIds: startingTwoSided,
   }
 
   const bookings: Booking[] = []
@@ -300,7 +315,8 @@ export function sampleData(today: ISODate): Data {
   return structuredClone({
     settings,
     roomTypes,
-    units: unitIds.map((id) => ({ id, roomTypeId: typeOf(id).id, clean: !dirtyUnits.includes(id) })),
+    roomSpecs: startingSpecs,
+    units: unitIds.map((id) => ({ id, roomTypeId: typeOf(id).id, clean: !dirtyUnits.includes(id), specIds: [] })),
     repairBlocks: [{ id: 'r1', unitId: '206', from: day(-1), to: day(3), reason: 'AC repair' }],
     guests: guestList.map(([name, notes = ''], i) => ({
       id: `g${i + 1}`,
@@ -310,6 +326,7 @@ export function sampleData(today: ISODate): Data {
     })),
     bookings,
     guestIds,
+    idDocuments: [],
     charges,
     payments,
     stockItems: stockList.map(([name, unitOfMeasure, lowStockLevel], i) => ({ id: `s${i + 1}`, name, unitOfMeasure, lowStockLevel })),

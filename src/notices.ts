@@ -15,7 +15,7 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 const list = (items: string[]) =>
   items.length > 3 ? `${items.slice(0, 3).join(', ')} and ${items.length - 3} more` : items.join(', ')
 
-/** The Today screen in a few lines, most pressing first. Anything with nothing to report is left out. */
+/** The Home screen in a few lines, most pressing first. Anything with nothing to report is left out. */
 export function todayNotices(data: Data, role: Role): Notice[] {
   const s = todaySummary(data)
   const today = data.settings.demoDate
@@ -37,7 +37,7 @@ export function todayNotices(data: Data, role: Role): Notice[] {
     notices.push({
       kind: 'rooms',
       title: `${count(notReady.length, 'room')} not ready for arrivals`,
-      body: list(notReady.map((b) => `${b.unitId} is ${roomState(data, b.unitId).toLowerCase()}`)),
+      body: list(notReady.map((b) => `${b.unitId} is ${roomState(data, b.unitId) === 'Cleaning' ? 'being cleaned' : roomState(data, b.unitId).toLowerCase()}`)),
       time: 'Today',
       to: 'rooms',
     })
@@ -64,7 +64,7 @@ export function todayNotices(data: Data, role: Role): Notice[] {
       title: `${count(s.refundsWaiting.length, 'refund')} waiting for you`,
       body: `${money(sum(s.refundsWaiting))} to approve or reject`,
       time: 'Now',
-      to: 'today',
+      to: 'home',
     })
   notices.push({
     kind: 'occupied',
@@ -79,7 +79,7 @@ export function todayNotices(data: Data, role: Role): Notice[] {
       title: `${money(sum(s.received) - sum(s.refunded))} recorded today`,
       body: `${money(sum(s.received))} received, ${money(sum(s.refunded))} returned`,
       time: 'Today',
-      to: 'today',
+      to: 'home',
     })
   return notices
 }
