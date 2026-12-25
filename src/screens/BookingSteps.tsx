@@ -49,7 +49,7 @@ type StepProps = {
 // ---------- 1. Guest ----------
 
 type GuestStepProps = StepProps & {
-  save: (next: Data) => boolean
+  save: (next: Data) => Promise<boolean>
   guest?: Guest
   /** Everyone saved with this mobile. */
   matches: Guest[]

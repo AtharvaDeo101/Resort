@@ -1,5 +1,5 @@
 // Turns the printed invoice into a PDF file. The page is laid out by the browser exactly as for printing, then every
-// line of text, rule and picture is copied to the same place in the PDF. So there is one design, and real text.
+// line of text, panel, rule and picture is copied to the same place in the PDF. So there is one design, and real text.
 
 import bold from '@expo-google-fonts/montserrat/700Bold/Montserrat_700Bold.ttf?url'
 import medium from '@expo-google-fonts/montserrat/500Medium/Montserrat_500Medium.ttf?url'
@@ -8,8 +8,8 @@ import { loadInvoiceFont } from './invoiceFont.ts'
 
 const MM = 25.4 / 96
 const margin = 14
-/** What fits between the margins of an A4 page, in CSS pixels. */
-const pageHeight = (297 - 2 * margin) / MM
+/** What fits on an A4 page, in CSS pixels. The first page has no margin at the top, so the header reaches the edge. */
+const pageHeight = (first: boolean) => (297 - (first ? 1 : 2) * margin) / MM
 /** How far Montserrat's letters reach above the line, as a share of the font size. */
 const ascent = 0.968
 const grey: Colour = [107, 118, 114]
@@ -20,6 +20,8 @@ type Item = Box &
   (
     | { kind: 'text'; text: string; size: number; weight: string; colour: Colour; right: boolean }
     | { kind: 'rule'; colour: Colour }
+    /** Corners from the top left, clockwise. */
+    | { kind: 'panel'; fill?: Colour; line?: Colour; thick: number; corners: number[] }
     | { kind: 'image'; image: HTMLImageElement }
   )
 type Sheet = { start: number; end: number; head: Item[]; headHeight: number }
@@ -49,20 +51,52 @@ function linesOf(node: Text): { text: string; box: DOMRect }[] {
   })
 }
 
+/** An icon as a picture that can be drawn like any other. */
+function iconImage(icon: SVGSVGElement, { width, height }: DOMRect): HTMLImageElement {
+  const copy = icon.cloneNode(true) as SVGSVGElement
+  copy.setAttribute('width', String(width * 8))
+  copy.setAttribute('height', String(height * 8))
+  const image = new Image()
+  image.src = `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(copy).replaceAll('currentColor', getComputedStyle(icon).color))}`
+  return image
+}
+
+const seeThrough = 'rgba(0, 0, 0, 0)'
+
 function itemsIn(root: HTMLElement, origin: DOMRect): Item[] {
   const place = (r: DOMRect): Box => ({ left: r.left - origin.left, top: r.top - origin.top, width: r.width, height: r.height })
   const items: Item[] = []
   for (const element of [root, ...root.querySelectorAll<HTMLElement>('*')]) {
     const style = getComputedStyle(element)
     const box = place(element.getBoundingClientRect())
+    if (element instanceof SVGElement) {
+      if (element instanceof SVGSVGElement) items.push({ ...box, kind: 'image', image: iconImage(element, element.getBoundingClientRect()) })
+      continue
+    }
     if (element instanceof HTMLImageElement) {
-      items.push({ ...box, kind: 'image', image: element })
+      // As large as fits its place, in its own shape
+      const scale = Math.min(box.width / element.naturalWidth, box.height / element.naturalHeight) || 0
+      const [width, height] = [element.naturalWidth * scale, element.naturalHeight * scale]
+      items.push({ left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height, kind: 'image', image: element })
       continue
     }
     const topRule = parseFloat(style.borderTopWidth)
     const bottomRule = parseFloat(style.borderBottomWidth)
-    if (topRule) items.push({ ...box, height: topRule, kind: 'rule', colour: colourOf(style.borderTopColor) })
-    if (bottomRule)
+    const framed = topRule > 0 && parseFloat(style.borderLeftWidth) > 0
+    if (framed || style.backgroundColor !== seeThrough) {
+      const corners = [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius]
+      const most = Math.min(box.width, box.height) / 2
+      items.push({
+        ...box,
+        kind: 'panel',
+        fill: style.backgroundColor === seeThrough ? undefined : colourOf(style.backgroundColor),
+        line: framed ? colourOf(style.borderTopColor) : undefined,
+        thick: topRule,
+        corners: corners.map((c) => Math.min(parseFloat(c) || 0, most)),
+      })
+    }
+    if (topRule && !framed) items.push({ ...box, height: topRule, kind: 'rule', colour: colourOf(style.borderTopColor) })
+    if (bottomRule && !framed)
       items.push({ ...box, top: box.top + box.height - bottomRule, height: bottomRule, kind: 'rule', colour: colourOf(style.borderBottomColor) })
     for (const node of element.childNodes)
       if (node instanceof Text)
@@ -85,7 +119,7 @@ function sheetsOf(root: HTMLElement, origin: DOMRect, items: Item[]): Sheet[] {
   let head: Item[] = []
   let headHeight = 0
   while (sheets.length < 50) {
-    const room = pageHeight - headHeight
+    const room = pageHeight(!sheets.length) - headHeight
     if (total - start <= room + 1) {
       sheets.push({ start, end: total + 1, head, headHeight })
       break
@@ -110,8 +144,9 @@ function sheetsOf(root: HTMLElement, origin: DOMRect, items: Item[]): Sheet[] {
 /** At three times the printed size: sharp on paper, without the full weight of the original file. */
 function smaller({ image, width, height }: Box & { image: HTMLImageElement }): string {
   const canvas = document.createElement('canvas')
-  canvas.width = Math.round(width * 3)
-  canvas.height = Math.round(height * 3)
+  const times = width < 24 ? 8 : 3 // An icon is tiny, so it can be sharper
+  canvas.width = Math.round(width * times)
+  canvas.height = Math.round(height * times)
   const pen = canvas.getContext('2d')!
   pen.imageSmoothingQuality = 'high'
   pen.drawImage(image, 0, 0, canvas.width, canvas.height)
@@ -152,17 +187,51 @@ export async function invoicePdf(article: HTMLElement, title: string, footer: st
     // Print sizes, set and put back before the browser draws the screen again
     root.style.fontSize = '16px'
     const origin = copy.getBoundingClientRect()
-    items = itemsIn(copy, origin)
+    // Panels and rules first, so nothing written on one is ever covered by it
+    const onTop = (item: Item) => Number(item.kind === 'text' || item.kind === 'image')
+    items = itemsIn(copy, origin).toSorted((a, b) => onTop(a) - onTop(b))
     sheets = sheetsOf(copy, origin, items)
   } finally {
     root.style.fontSize = size
     box.remove()
   }
 
-  const draw = (item: Item, top: number) => {
+  await Promise.all(items.map((item) => item.kind === 'image' && item.image.decode().catch(() => {})))
+
+  const panel = (x: number, y: number, { width, height, corners, fill, line, thick }: Item & { kind: 'panel' }) => {
+    // The line runs inside the edge, as in a browser
+    const inset = line ? (thick * MM) / 2 : 0
+    const [left, top] = [x + inset, y + inset]
+    // Panels that touch, such as table headings, overlap a hair so no gap shows between them
+    const right = x + width * MM - inset + (!line && !corners[1] && !corners[2] ? 0.1 : 0)
+    const bottom = y + height * MM - inset
+    const [a, b, c, d] = corners.map((r) => Math.max(0, r * MM - inset))
+    const k = 0.4477 // How far a curve's handles stay from the corner to make a quarter circle
+    pdf.moveTo(left + a, top)
+    pdf.lineTo(right - b, top)
+    if (b) pdf.curveTo(right - b * k, top, right, top + b * k, right, top + b)
+    pdf.lineTo(right, bottom - c)
+    if (c) pdf.curveTo(right, bottom - c * k, right - c * k, bottom, right - c, bottom)
+    pdf.lineTo(left + d, bottom)
+    if (d) pdf.curveTo(left + d * k, bottom, left, bottom - d * k, left, bottom - d)
+    pdf.lineTo(left, top + a)
+    if (a) pdf.curveTo(left, top + a * k, left + a * k, top, left + a, top)
+    pdf.close()
+    if (fill) pdf.setFillColor(...fill)
+    if (line) {
+      pdf.setDrawColor(...line)
+      pdf.setLineWidth(thick * MM)
+    }
+    if (fill && line) pdf.fillStroke()
+    else if (fill) pdf.fill()
+    else pdf.stroke()
+  }
+
+  const draw = (item: Item, top: number, margin: number) => {
     const x = item.left * MM
     const y = margin + top * MM
-    if (item.kind === 'rule') {
+    if (item.kind === 'panel') panel(x, y, item)
+    else if (item.kind === 'rule') {
       pdf.setFillColor(...item.colour)
       pdf.rect(x, y, item.width * MM, item.height * MM, 'F')
     } else if (item.kind === 'image') {
@@ -183,9 +252,10 @@ export async function invoicePdf(article: HTMLElement, title: string, footer: st
 
   sheets.forEach((sheet, i) => {
     if (i) pdf.addPage()
-    for (const item of sheet.head) draw(item, item.top)
+    const above = i ? margin : 0
+    for (const item of sheet.head) draw(item, item.top, above)
     for (const item of items)
-      if (item.top >= sheet.start - 0.5 && item.top < sheet.end - 0.5) draw(item, item.top - sheet.start + sheet.headHeight)
+      if (item.top >= sheet.start - 0.5 && item.top < sheet.end - 0.5) draw(item, item.top - sheet.start + sheet.headHeight, above)
     pdf.setFont('Montserrat', '500')
     pdf.setFontSize(7)
     pdf.setTextColor(...grey)

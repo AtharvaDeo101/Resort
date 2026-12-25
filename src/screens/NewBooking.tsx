@@ -200,7 +200,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
     heading.current?.focus({ preventScroll: true })
   }, [step])
 
-  const finish = (then: 'calendar' | 'check-in') => {
+  const finish = async (then: 'calendar' | 'check-in') => {
     const stuck = steps.findIndex((_, i) => problem(i) !== null)
     if (stuck !== -1) {
       setStep(stuck)
@@ -210,7 +210,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
     const taken = then === 'check-in' && form.unitIds.find((id) => occupant(data, id))
     if (taken) return action.setError(roomRefusal(data, taken)!)
     const id = nextBookingId(data)
-    if (!action.run(createStay(data, stay))) return
+    if (!(await action.run(createStay(data, stay)))) return
     saveDraft(null)
     go(then, id)
   }

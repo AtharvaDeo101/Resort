@@ -175,11 +175,13 @@ export type Settings = {
   twoSidedIds: IdType[]
 }
 
-/** One thing that was done. `role` is the view the app was in, not a proven person. */
-export type LogEntry = { at: string; role: Role; text: string }
+/** One thing that was done. With a shared database, `name` is who was signed in. Without, `role` is only the view the app was in. */
+export type LogEntry = { at: string; role: Role; text: string; id?: number; name?: string }
 
 /** Everything the app saves. */
 export type Data = {
+  /** The last save in the shared database that these records include. Missing when they are only in this browser. */
+  revision?: number
   /** Oldest first. */
   log: LogEntry[]
   settings: Settings
@@ -223,6 +225,6 @@ export type ScreenProps = {
   bookingId?: string
   /** Opens a screen, with a booking number or other details where the screen needs them. */
   go: (screen: ScreenName, details?: string | Record<string, string>) => void
-  /** Returns false if the browser could not save; App.tsx shows the error. */
-  save: (next: Data) => boolean
+  /** Gives false if it could not save; App.tsx shows the error. */
+  save: (next: Data) => Promise<boolean>
 }

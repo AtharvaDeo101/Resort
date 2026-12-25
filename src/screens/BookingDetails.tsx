@@ -31,7 +31,7 @@ export default function BookingDetails({
 }: Pick<ScreenProps, 'data' | 'role' | 'go'> & {
   booking: Booking
   /** Returns why it was refused, or '' once saved. */
-  save: (result: Result, done: string) => string
+  save: (result: Result, done: string) => Promise<string>
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -74,35 +74,35 @@ export default function BookingDetails({
   const amount = held > 0 ? parseRupees(refund) : 0
   const stillHere = b.status === 'Checked-in' && next.checkIn < today ? today : next.checkIn
 
-  const submitChange = (e: FormEvent) => {
+  const submitChange = async (e: FormEvent) => {
     e.preventDefault()
     setProblem(
-      save(
+      await save(
         changeStay(data, b.id, next),
         `${b.id} saved: ${next.unitId}, ${shortDate(next.checkIn)} to ${shortDate(next.checkOut)}.`,
       ),
     )
   }
-  const submitEnd = (e: FormEvent) => {
+  const submitEnd = async (e: FormEvent) => {
     e.preventDefault()
     if (!ending) return
     if (amount === null) return setProblem('Enter the refund in rupees, or 0 for none')
     const refundNote = amount > 0 ? ` Refund of ${money(amount)} ${can(role, 'approve refunds') ? 'approved' : 'sent to the owner for approval'}.` : ''
     setProblem(
-      save(
+      await save(
         cancelRooms(data, endingRooms.map((x) => x.id), ending, { amount, mode, reference: '' }, role),
         `${endingRooms.map((x) => x.id).join(', ')} marked ${ending.toLowerCase()}.${refundNote}`,
       ),
     )
   }
-  const submitEdit = (e: FormEvent) => {
+  const submitEdit = async (e: FormEvent) => {
     e.preventDefault()
     const whole = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text) : NaN)
     const discount = edit.discount.trim() === '' ? 0 : parseRupees(edit.discount)
     if (discount === null) return setProblem('Enter the discount in rupees')
     const { mealPlan, extraBed, source, requests } = edit
     setProblem(
-      save(
+      await save(
         editBooking(data, b.id, { adults: whole(edit.adults), children: whole(edit.children), mealPlan, discountPerNight: discount, extraBed, source, requests }),
         `${b.id} saved.`,
       ),

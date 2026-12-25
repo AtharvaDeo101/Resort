@@ -75,10 +75,10 @@ export function ScanPopup(
       await saveImages(images)
     } catch {
       setSaving(false)
-      return action.setError('Not saved. This browser could not store the scanned pages')
+      return action.setError('Not saved. The scanned pages could not be stored')
     }
     // Pictures first, then the record. The records may have changed meanwhile, so the newest are used.
-    if (action.run(saveIdDocument(getState().data, doc))) {
+    if (await action.run(saveIdDocument(getState().data, doc))) {
       onSaved({ name: name.trim(), idType })
       return onClose()
     }
@@ -291,8 +291,8 @@ export function IdDocuments({ data, role, save, documents, withBooking }: Props 
 function DocumentPopup({ data, role, save, doc, onClose }: Props & { doc: IdDocument; onClose: () => void }) {
   const action = useAction(save)
   const [removing, setRemoving] = useState(false)
-  const remove = () => {
-    if (!action.run(removeIdDocument(data, doc.id, role))) return
+  const remove = async () => {
+    if (!(await action.run(removeIdDocument(data, doc.id, role)))) return
     // A returning guest's scan can be used for a later stay too, so a picture goes only with its last record.
     const used = getState().data.idDocuments.flatMap((d) => d.pages.map((p) => p.imageKey))
     // The record is gone either way, so a picture that will not go is not worth stopping for

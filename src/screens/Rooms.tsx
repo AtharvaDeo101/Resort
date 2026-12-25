@@ -204,9 +204,9 @@ function BlockPopup({ data, save, unitId, onClose }: BlockPopupProps) {
   const [from, setFrom] = useState(today)
   const [to, setTo] = useState(addDays(today, 1))
   const [reason, setReason] = useState('')
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (action.run(blockForRepair(data, unitId, from, to, reason))) onClose()
+    if (await action.run(blockForRepair(data, unitId, from, to, reason))) onClose()
   }
   return (
     <Popup title={`Block ${unitId} for repair`} onClose={onClose}>

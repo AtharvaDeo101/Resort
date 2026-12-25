@@ -1,8 +1,9 @@
 import { type FormEvent, useState } from 'react'
 import { lockBackup, openBackup } from '../backup.ts'
-import { getState, hasOwnerPassword, isOwnerPassword, save, setOwnerPassword } from '../data.ts'
+import { isShared } from '../cloud.ts'
+import { getState, hasOwnerPassword, isOwnerPassword, replaceAll, setOwnerPassword } from '../data.ts'
 import { deviceToday } from '../dates.ts'
-import { allImages, removeImages, saveImages } from '../idImages.ts'
+import { allImages, imageKeys, removeImages, saveImages } from '../idImages.ts'
 import { can, clearRecords } from '../rules.ts'
 import { saveFile } from '../saveFile.ts'
 import type { Data, ScreenProps } from '../types.ts'
@@ -12,7 +13,7 @@ type Props = Pick<ScreenProps, 'data' | 'role'>
 
 const shortest = 8
 const tooShort = `Use a password of at least ${shortest} letters and numbers`
-const refused = 'Not saved. This browser refused to store the change'
+const whyNot = () => getState().error || 'Not saved. Try again'
 
 export default function RecordSettings(props: Props) {
   if (!can(props.role, 'settings')) return null
@@ -21,7 +22,8 @@ export default function RecordSettings(props: Props) {
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <SaveBackup />
         <RestoreBackup />
-        <Password />
+        {/* With a shared database everyone has their own sign-in instead */}
+        {!isShared && <Password />}
         <StartFresh {...props} />
       </div>
       <Log data={props.data} />
@@ -32,7 +34,7 @@ export default function RecordSettings(props: Props) {
 /** Scanned pictures that no record needs any more. */
 async function dropUnusedImages(data: Data) {
   const used = new Set(data.idDocuments.flatMap((d) => d.pages.map((p) => p.imageKey)))
-  await removeImages((await allImages()).map((i) => i.key).filter((key) => !used.has(key)))
+  await removeImages((await imageKeys()).filter((key) => !used.has(key)))
 }
 
 function SaveBackup() {
@@ -113,9 +115,9 @@ function RestoreBackup() {
     try {
       await saveImages(found.images)
     } catch {
-      return setError('Not restored. This browser could not store the scanned IDs')
+      return setError('Not restored. The scanned IDs could not be stored')
     }
-    if (!save({ ...found.data, settings: { ...settings, demoDate } }, 'All records replaced from a backup')) return setError(refused)
+    if (!(await replaceAll({ ...found.data, settings: { ...settings, demoDate } }, 'All records replaced from a backup'))) return setError(whyNot())
     await dropUnusedImages(getState().data).catch(() => {})
     setFound(undefined)
     setPassword('')
@@ -127,7 +129,7 @@ function RestoreBackup() {
         <div className="space-y-3">
           <p>
             This file has {found.data.bookings.length} bookings, {found.data.guests.length} guests and {found.data.idDocuments.length} scanned
-            IDs, last used on {found.data.settings.demoDate}. It replaces every record in this browser, and that cannot be undone.
+            IDs, last used on {found.data.settings.demoDate}. It replaces every record{isShared && ', for everyone'}, and that cannot be undone.
           </p>
           <ErrorNote>{error}</ErrorNote>
           <div className="flex gap-2">
@@ -174,7 +176,7 @@ function Password() {
     try {
       await setOwnerPassword(next)
     } catch {
-      return setError(refused)
+      return setError('Not saved. This browser refused to store it')
     }
     setError('')
     setOld('')
@@ -230,7 +232,7 @@ function StartFresh({ data, role }: Props) {
     e.preventDefault()
     const result = clearRecords(data, role)
     if (!result.ok) return setError(result.reason)
-    if (!save(result.data, 'All records cleared')) return setError(refused)
+    if (!(await replaceAll(result.data, 'All records cleared'))) return setError(whyNot())
     await dropUnusedImages(result.data).catch(() => {})
     setTyped('')
     setError('')
@@ -269,7 +271,7 @@ function Log({ data }: Pick<Props, 'data'>) {
         {newest.slice(0, shown).map((entry, i) => (
           <li key={newest.length - i} className="flex flex-wrap gap-x-4 gap-y-0.5 py-2">
             <span className="w-36 text-sm text-stone-600 tabular-nums">{when(entry.at)}</span>
-            <span className="w-24 text-sm text-stone-600">{entry.role}</span>
+            <span className="w-24 text-sm text-stone-600">{entry.name ?? entry.role}</span>
             <span className="min-w-0 flex-1 basis-60 wrap-anywhere">{entry.text}</span>
           </li>
         ))}

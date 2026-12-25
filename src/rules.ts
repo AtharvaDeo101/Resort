@@ -477,7 +477,7 @@ export const numbersOf = (bookings: Booking[]) =>
 /** At the bottom of every page, printed or in the PDF. */
 export function pageFooter(data: Data, bookings: Booking[]): string {
   const title = printTitle(bookings)
-  return `${data.settings.resortName}  |  ${title} ${title === 'Tax invoice' ? bookings[0].closed!.invoiceNo : numbersOf(bookings)}`
+  return `${data.settings.resortName}  |  ${title} ${(title === 'Tax Invoice' && bookings[0].closed?.invoiceNo) || numbersOf(bookings)}`
 }
 
 /** The rooms printed together: all that share this booking's invoice, or just this one. */
@@ -554,10 +554,10 @@ const refundKind = (role: Role): PaymentKind => ({
   approval: can(role, 'approve refunds') ? 'Approved' : 'Requested',
 })
 
-/** What the printed bill is called. It is an invoice only once it is final and has its number. */
+/** What the printed bill is called. Its invoice number is given at check-out, so until then it shows only the booking number. */
 export function invoiceTitle(booking: Booking): string {
-  if (booking.closed) return booking.closed.invoiceNo ? 'Tax invoice' : 'Booking closed'
-  return booking.status === 'Confirmed' ? 'Reservation confirmation' : 'Provisional bill'
+  if (booking.closed) return booking.closed.invoiceNo ? 'Tax Invoice' : 'Booking closed'
+  return booking.status === 'Confirmed' ? 'Reservation confirmation' : 'Tax Invoice'
 }
 
 /** The resort's GST number, used until the owner saves a different one in Settings. */

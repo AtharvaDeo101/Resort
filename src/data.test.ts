@@ -25,7 +25,7 @@ test('a change survives a refresh and Reset restores the starting data', async (
   const start = structuredClone(first.getState().data)
   let told = 0
   first.subscribe(() => told++)
-  assert.ok(first.save({ ...start, settings: { ...start.settings, demoDate: addDays(start.settings.demoDate, 1) } }))
+  assert.ok(await first.save({ ...start, settings: { ...start.settings, demoDate: addDays(start.settings.demoDate, 1) } }))
   assert.equal(told, 1)
 
   const second = await open()
@@ -38,7 +38,7 @@ test('a change survives a refresh and Reset restores the starting data', async (
 test('data saved on an earlier day opens on today, with its records kept', async () => {
   const app = await open()
   const start = structuredClone(app.getState().data)
-  app.save({ ...start, guests: start.guests.slice(1), settings: { ...start.settings, demoDate: addDays(deviceToday(), -2) } })
+  await app.save({ ...start, guests: start.guests.slice(1), settings: { ...start.settings, demoDate: addDays(deviceToday(), -2) } })
   const { data } = (await open()).getState()
   assert.equal(data.settings.demoDate, deviceToday())
   assert.equal(data.guests.length, start.guests.length - 1)
@@ -49,11 +49,11 @@ test('a failed save changes nothing and says so', async () => {
   const app = await open()
   const before = app.getState().data
   full = true
-  assert.equal(app.save({ ...before, guests: [] }), false)
+  assert.equal(await app.save({ ...before, guests: [] }), false)
   full = false
   assert.equal(app.getState().data, before)
   assert.match(app.getState().error, /Not saved/)
-  assert.ok(app.save(before))
+  assert.ok(await app.save(before))
   assert.equal(app.getState().error, '')
 })
 

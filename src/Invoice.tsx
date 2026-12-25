@@ -2,12 +2,13 @@
 // Only what the app has on record is shown: no payment times and no cancellation policy.
 
 import '@fontsource-variable/montserrat/wght.css'
+import { BedDouble, Check, LogIn, LogOut, type LucideIcon, Mail, MapPin, Phone, ReceiptText } from 'lucide-react'
 import { type ReactNode, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import magnumOpus from './assets/magnum-opus-logo.png'
 import { formatDate } from './dates.ts'
 import { loadInvoiceFont } from './invoiceFont.ts'
-import { paperLogo } from './logos.ts'
+import { screenLogo } from './logos.ts'
 import { fullMobile } from './newBooking.ts'
 import {
   amountInWords,
@@ -33,7 +34,6 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 /** More than one booking when rooms booked together are printed on one paper. */
 type InvoiceProps = { data: Data; bookings: Booking[] }
 
-
 /** Sits outside the app, so printing shows only the invoice whatever screen is around it. */
 export default function PrintedInvoice(props: InvoiceProps) {
   const { data, bookings } = props
@@ -51,6 +51,8 @@ export default function PrintedInvoice(props: InvoiceProps) {
           @bottom-left { content: ${footer}; margin-left: 16mm; white-space: nowrap; ${small} }
           @bottom-right { content: "Page " counter(page) " of " counter(pages); margin-right: 16mm; ${small} }
         }
+        /* The header runs to the top edge of the paper. invoicePdf.ts does the same. */
+        @page :first { margin-top: 0 }
         @media print { html { font-size: 16px } #root { display: none } }
       `}</style>
       <Invoice {...props} />
@@ -67,7 +69,7 @@ function Invoice({ data, bookings }: InvoiceProps) {
   const guest = data.guests.find((g) => g.id === b.guestId)
   const { resortName, resort, website, checkInTime, checkOutTime } = data.settings
   const title = printTitle(bookings)
-  const invoiceNo = title === 'Tax invoice' ? b.closed?.invoiceNo : undefined
+  const invoiceNo = title === 'Tax Invoice' ? b.closed?.invoiceNo : undefined
   const confirmed = bookings.every((x) => x.status === 'Confirmed')
   const others = groupOf(data, b).filter((x) => !bookings.includes(x))
   const checkIn = bookings.reduce((first, x) => (x.checkIn < first ? x.checkIn : first), b.checkIn)
@@ -82,6 +84,8 @@ function Invoice({ data, bookings }: InvoiceProps) {
   const balance = add((bill) => bill.balance)
   const total = add((bill) => bill.total)
   const refunded = add((bill) => bill.refunded)
+  const received = add((bill) => bill.received)
+  const nights = nightsBetween(checkIn, checkOut)
   const gst = gstByRate(bills)
   // One rate can be named beside CGST and SGST. With more, the GST table lists them.
   const half = gst.length === 1 ? ` at ${gst[0].rate / 2}%` : ''
@@ -91,152 +95,179 @@ function Invoice({ data, bookings }: InvoiceProps) {
     .toSorted((x, y) => x.date.localeCompare(y.date))
 
   return (
-    // As tall as the printable page, so the closing lines sit at the bottom of it.
-    <article className="flex min-h-[268mm] flex-col px-[16mm] font-[Montserrat_Variable,Montserrat,sans-serif] text-[10.5px] leading-[1.55] font-medium text-[#26302d] [print-color-adjust:exact]">
-      <header className="flex items-start gap-7 border-b-2 border-primary-dark pb-5">
-        {/* The same logo as on screen, in dark green for white paper */}
-        <img src={paperLogo(resort)} alt="" className="h-31 w-auto max-w-[52mm] shrink-0 object-contain" />
-        <div className="flex-1 pt-1">
-          <p className="text-[19px] leading-none font-bold text-primary-dark">{resortName}</p>
+    // As tall as the first page, so the closing lines sit at the bottom of it.
+    // Solid colours only: invoicePdf.ts copies them as they are, without see-through ones.
+    <article className="flex min-h-[282mm] flex-col font-[Montserrat_Variable,Montserrat,sans-serif] text-[10.5px] leading-[1.55] font-medium text-[#26302d] [print-color-adjust:exact]">
+      <header className="flex min-h-[43mm] items-start gap-7 border-b-[3px] border-secondary bg-primary-50 px-[16mm]">
+        {/* A ribbon from the top edge, hanging a little below the header */}
+        <div className="relative -mb-[5mm] flex w-[46mm] shrink-0 items-center justify-center self-stretch rounded-b-2xl bg-primary-dark px-4 pt-[4mm]">
+          <img src={screenLogo(resort)} alt="" className="h-auto max-h-[36mm] w-full object-contain" />
+        </div>
+        <div className="flex-1 pt-[10mm] pb-3">
+          <p className="text-[20px] leading-none font-bold text-primary-dark">{resortName}</p>
           <address className="mt-2.5 text-[9.5px] leading-[1.65] not-italic">
             {resort.address.split('\n').map((line) => (
               <p key={line}>{line}</p>
             ))}
             <p>{resort.phones.join(', ')}</p>
-            <p>{[resort.email, website].filter(Boolean).join('  |  ')}</p>
-            <p className="mt-1 font-semibold">GST No. {resortGstin(data.settings)}</p>
+            {resort.email && <p>{resort.email}</p>}
+            {website && <p>{website}</p>}
+            <p className="mt-1 font-bold text-primary-dark">GST No. {resortGstin(data.settings)}</p>
           </address>
         </div>
-        <div className="shrink-0 pt-1 text-right">
-          <h1 className="max-w-44 text-[19px] leading-none font-semibold text-primary-dark">{title}</h1>
+        <div className="shrink-0 pt-[10mm] pb-3 text-right">
+          <h1 className="max-w-44 text-[20px] leading-none font-bold text-[#96560f]">{title}</h1>
           <dl className="mt-3 text-[10px]">
             {invoiceNo && (
               <>
-                <dt className="text-[#6b7672]">Invoice no.</dt>
-                <dd className="mb-1.5 font-semibold">{invoiceNo}</dd>
+                <dt className={muted}>Invoice no.</dt>
+                <dd className="mb-1 text-[11px] font-bold text-primary-dark">{invoiceNo}</dd>
               </>
             )}
-            <dt className="text-[#6b7672]">{confirmed ? 'Reservation' : 'Booking'} no.</dt>
+            <dt className={muted}>{confirmed ? 'Reservation' : 'Booking'} no.</dt>
             <dd className="font-semibold">{numbersOf(bookings)}</dd>
-            <dt className="mt-1.5 text-[#6b7672]">Date</dt>
+            <dt className={`mt-1 ${muted}`}>Date</dt>
             <dd className="font-semibold">{formatDate((title !== 'Combined bill' && b.closed?.date) || data.settings.demoDate)}</dd>
           </dl>
         </div>
       </header>
 
-      <div className="grid grid-cols-2 gap-10 py-5">
-        <section>
-          <Heading>{confirmed ? 'Reserved for' : 'Billed to'}</Heading>
-          <p className="text-[13px] font-semibold">{guest?.name}</p>
-          {guest?.address && <p className="wrap-anywhere">{guest.address}</p>}
-          <p>{guest && fullMobile(guest.mobile)}</p>
-          {guest?.email && <p className="wrap-anywhere">{guest.email}</p>}
-          {guest?.gstin && <p>GSTIN {guest.gstin}</p>}
-        </section>
-        <section>
-          <Heading>Stay</Heading>
-          <dl className="grid grid-cols-[22mm_1fr]">
-            {[
-              rooms.length === 1 ? ['Room', `${b.unitId}, ${roomTypeOf(data, b.unitId).name}`] : ['Rooms', bookings.map((x) => x.unitId).join(', ')],
-              ['Check-in', `${formatDate(checkIn)}${checkInTime ? `, after ${clockTime(checkInTime)}` : ''}`],
-              ['Check-out', `${formatDate(checkOut)}${checkOutTime ? `, before ${clockTime(checkOutTime)}` : ''}`],
-              ['Duration', count(nightsBetween(checkIn, checkOut), 'night')],
-              ['Guests', `${count(adults, 'adult')}${children ? `, ${count(children, 'child', 'children')}` : ''}`],
-              ...(others.length ? [['Booked with', others.map((x) => `${x.unitId} (${x.id})`).join(', ')]] : []),
-            ].map(([name, value]) => (
-              <div key={name} className="contents">
-                <dt className="text-[#6b7672]">{name}</dt>
-                <dd className="font-semibold">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      </div>
-
-      <table className="w-full tabular-nums">
-        <thead>
-          <tr className="border-y border-primary-dark text-[9.5px] text-primary-dark">
-            <Th>Description</Th>
-            <Th>Date</Th>
-            <Th right>Nights</Th>
-            <Th right>Rate (₹)</Th>
-            <Th right>GST</Th>
-            <Th right>Amount (₹)</Th>
-          </tr>
-        </thead>
-        <tbody>
-          {rooms.map((r) => (
-            <RoomLines
-              key={r.booking.id}
-              data={data}
-              {...r}
-              heading={
-                rooms.length === 1
-                  ? undefined
-                  : [`Room ${r.booking.unitId}`, r.booking.id, title === 'Combined bill' && r.booking.closed?.invoiceNo && `invoice ${r.booking.closed.invoiceNo}`]
-                      .filter(Boolean)
-                      .join(', ')
-              }
-            />
-          ))}
-        </tbody>
-      </table>
-
-      <div className="mt-1 grid break-inside-avoid grid-cols-[1fr_76mm] gap-10 border-t border-primary-dark pt-4">
-        <div className="space-y-4">
-          <section>
-            <Heading>Amount in words</Heading>
-            <p>{amountInWords(total)}</p>
-          </section>
-          {gst.length > 0 && <GstTable rows={gst} />}
-        </div>
-        <dl>
-          <Sum label="Subtotal" amount={subtotal} />
-          {discount > 0 && <Sum label="Discount" amount={-discount} />}
-          {discount > 0 && <Sum label="Taxable amount" amount={subtotal - discount} />}
-          <Sum label={`CGST${half}`} amount={add((bill) => bill.cgst)} />
-          <Sum label={`SGST${half}`} amount={add((bill) => bill.sgst)} />
-          {rounding !== 0 && <Sum label="Rounding" amount={rounding} />}
-          <div className="my-2 flex items-baseline justify-between gap-3 border-y-2 border-primary-dark py-2 text-primary-dark">
-            <dt className="text-[12px] font-bold">Grand total</dt>
-            <dd className="text-[16px] leading-none font-bold tabular-nums">{rupees(total)}</dd>
+      <div className="flex flex-1 flex-col px-[16mm] pt-[9mm]">
+        {/* The stay as a journey, from arrival to departure */}
+        <section className="rounded-xl border border-[#cfdedb] px-4 pt-3 pb-2.5">
+          <div className="flex items-center gap-4">
+            <End icon={LogIn} name="Check-in" date={formatDate(checkIn)} time={checkInTime && `After ${clockTime(checkInTime)}`} />
+            <div className="h-px flex-1 bg-[#9fbdb9]" />
+            <p className="rounded-full bg-secondary px-3 py-1 font-bold whitespace-nowrap text-primary-dark">{count(nights, 'night')}</p>
+            <div className="h-px flex-1 bg-[#9fbdb9]" />
+            <End icon={LogOut} name="Check-out" date={formatDate(checkOut)} time={checkOutTime && `Before ${clockTime(checkOutTime)}`} />
           </div>
-          <Sum label="Received" amount={add((bill) => bill.received)} />
-          {refunded > 0 && <Sum label="Returned to guest" amount={-refunded} />}
-          <Sum label={balance < 0 ? 'To return to guest' : 'Balance due'} amount={Math.abs(balance)} strong />
-        </dl>
-      </div>
+          <div className="mt-2.5 flex items-start justify-between gap-6 border-t border-[#dfe7e5] pt-2">
+            <p className="flex items-start gap-2">
+              <BedDouble className="mt-px size-3.5 shrink-0 text-primary" />
+              <span className="font-semibold">
+                {rooms.length === 1 ? `Room ${b.unitId}, ${roomTypeOf(data, b.unitId).name}` : `Rooms ${bookings.map((x) => x.unitId).join(', ')}`}
+              </span>
+            </p>
+            <p className="shrink-0">{`${count(adults, 'adult')}${children ? `, ${count(children, 'child', 'children')}` : ''}`}</p>
+          </div>
+          {others.length > 0 && <p className={muted}>{`Booked with ${others.map((x) => `${x.unitId} (${x.id})`).join(', ')}`}</p>}
+        </section>
 
-      <section className="mt-5 break-inside-avoid">
-        <Heading>Payments</Heading>
-        {payments.length === 0 ? (
-          <p>No payment has been recorded yet.</p>
-        ) : (
+        <div className="mt-3 grid grid-cols-[1fr_84mm] gap-3">
+          <section className="rounded-xl border border-[#cfdedb] px-4 py-3">
+            <h2 className="font-semibold text-primary">{confirmed ? 'Reserved for' : 'Billed to'}</h2>
+            <p className="mt-0.5 mb-2 text-[15px] leading-tight font-bold wrap-anywhere text-primary-dark">{guest?.name}</p>
+            <div className="space-y-1">
+              {guest && <Detail icon={Phone}>{fullMobile(guest.mobile)}</Detail>}
+              {guest?.email && <Detail icon={Mail}>{guest.email}</Detail>}
+              {guest?.address && <Detail icon={MapPin}>{guest.address}</Detail>}
+              {guest?.gstin && <Detail icon={ReceiptText}>{`GSTIN ${guest.gstin}`}</Detail>}
+            </div>
+          </section>
+          <section className="rounded-xl bg-primary-dark px-4 py-3 text-[#ffffff]">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-semibold text-[#cfe3e1]">Grand total</h2>
+              <p className="flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-[9.5px] font-bold text-primary-dark">
+                {balance === 0 && <Check className="size-3" strokeWidth={3} />}
+                <span>{balance === 0 ? 'Paid in full' : balance > 0 ? 'Payment due' : 'Refund due'}</span>
+              </p>
+            </div>
+            <p className="mt-1 text-[25px] leading-tight font-bold tabular-nums">{rupees(total)}</p>
+            <p className="text-[9.5px] text-[#cfe3e1]">{amountInWords(total)}</p>
+            <dl className="mt-2 border-t border-[#3d6d69] pt-1.5">
+              <Sum label="Received" amount={received} />
+              {refunded > 0 && <Sum label="Returned to guest" amount={-refunded} />}
+              <Sum label={balance < 0 ? 'To return to guest' : 'Balance due'} amount={Math.abs(balance)} strong />
+            </dl>
+          </section>
+        </div>
+
+        <section className="mt-4">
+          <Heading>Rooms and services</Heading>
           <table className="w-full tabular-nums">
+            <thead>
+              <tr className="relative isolate">
+                <Th first>Description</Th>
+                <Th>Date</Th>
+                <Th right>Nights</Th>
+                <Th right>Rate (₹)</Th>
+                <Th right>GST</Th>
+                <Th right>Amount (₹)</Th>
+              </tr>
+            </thead>
             <tbody>
-              {payments.map((p) => (
-                <tr key={p.id} className="break-inside-avoid border-t border-[#d9dfdc]">
-                  <td className="w-[26mm] py-1.5">{shortDate(p.date)}</td>
-                  <td className="py-1.5">
-                    {p.kind === 'Refunded' ? 'Refund to guest' : p.date < checkIn ? 'Advance' : 'Payment'} by {p.mode === 'Bank' ? 'bank transfer' : p.mode === 'UPI' ? 'UPI' : p.mode.toLowerCase()}
-                  </td>
-                  <td className="max-w-50 py-1.5 wrap-anywhere text-[#6b7672]">{p.reference && `Ref. ${p.reference}`}</td>
-                  <td className="py-1.5 text-right font-semibold">{rupees(p.kind === 'Refunded' ? -p.amount : p.amount)}</td>
-                </tr>
+              {rooms.map((r) => (
+                <RoomLines
+                  key={r.booking.id}
+                  data={data}
+                  {...r}
+                  heading={
+                    rooms.length === 1
+                      ? undefined
+                      : [`Room ${r.booking.unitId}`, r.booking.id, title === 'Combined bill' && r.booking.closed?.invoiceNo && `invoice ${r.booking.closed.invoiceNo}`]
+                          .filter(Boolean)
+                          .join(', ')
+                  }
+                />
               ))}
             </tbody>
           </table>
-        )}
-      </section>
+        </section>
+
+        <div className="mt-3 grid break-inside-avoid grid-cols-[1fr_84mm] items-start gap-3">
+          <div>{gst.length > 0 && <GstTable rows={gst} />}</div>
+          <dl className="rounded-xl border border-[#cfdedb] px-4 pt-2.5 pb-3">
+            <Sum label="Subtotal" amount={subtotal} />
+            {discount > 0 && <Sum label="Discount" amount={-discount} />}
+            {discount > 0 && <Sum label="Taxable amount" amount={subtotal - discount} />}
+            <Sum label={`CGST${half}`} amount={add((bill) => bill.cgst)} />
+            <Sum label={`SGST${half}`} amount={add((bill) => bill.sgst)} />
+            {rounding !== 0 && <Sum label="Rounding" amount={rounding} />}
+            <div className="mt-1.5 border-t-2 border-primary-dark pt-1.5 text-[12px] text-primary-dark">
+              <Sum label="Grand total" amount={total} strong />
+            </div>
+          </dl>
+        </div>
+
+        <section className="mt-4">
+          <Heading>Payments</Heading>
+          {payments.length === 0 ? (
+            <p>No payment has been recorded yet.</p>
+          ) : (
+            <table className="w-full tabular-nums">
+              <thead>
+                <tr className="relative isolate">
+                  <Th first>Date</Th>
+                  <Th>Payment</Th>
+                  <Th>Reference</Th>
+                  <Th right>Amount (₹)</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {payments.map((p) => (
+                  <tr key={p.id} className="break-inside-avoid border-b border-[#dfe7e5]">
+                    <td className="w-[26mm] py-1.5 pl-3 normal-nums">{shortDate(p.date)}</td>
+                    <td className="py-1.5 pl-3">
+                      {`${p.kind === 'Refunded' ? 'Refund to guest' : p.date < checkIn ? 'Advance' : 'Payment'} by ${p.mode === 'Bank' ? 'bank transfer' : p.mode === 'UPI' ? 'UPI' : p.mode.toLowerCase()}`}
+                    </td>
+                    <td className={`max-w-50 py-1.5 pl-3 normal-nums wrap-anywhere ${muted}`}>{p.reference}</td>
+                    <td className="py-1.5 pr-3 pl-3 text-right font-semibold">{plain(p.kind === 'Refunded' ? -p.amount : p.amount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
 
       {confirmed && (
-        <section className="mt-5 break-inside-avoid">
+        <section className="mt-4 break-inside-avoid rounded-xl bg-[#fdf3df] px-4 py-3">
           <Heading>Before you arrive</Heading>
           <p>Please bring a photo ID for every adult. Any balance is paid at the front desk before check-out.</p>
         </section>
       )}
 
-      <footer className="mt-auto break-inside-avoid pt-6">
+      <footer className="mt-auto break-inside-avoid pt-4">
         <p className="text-[12px] font-semibold text-primary-dark">
           {confirmed ? `We look forward to welcoming you to ${resortName}.` : `Thank you for choosing ${resortName}.`}
         </p>
@@ -248,6 +279,7 @@ function Invoice({ data, bookings }: InvoiceProps) {
           </p>
         </div>
       </footer>
+      </div>
     </article>
   )
 }
@@ -298,17 +330,51 @@ function gstByRate(bills: Bill[]) {
     })
 }
 
-const Heading = ({ children }: { children: ReactNode }) => (
-  <h2 className="mb-1.5 break-after-avoid text-[10.5px] font-bold text-primary-dark">{children}</h2>
+const muted = 'text-[#6b7672]'
+
+/** One end of the stay. */
+function End({ icon: Icon, name, date, time }: { icon: LucideIcon; name: string; date: string; time?: string }) {
+  return (
+    <div className="flex items-center gap-3">
+      <div className="grid size-9 shrink-0 place-items-center rounded-full bg-primary-100 text-primary-dark">
+        <Icon className="size-4" />
+      </div>
+      <div>
+        <p className={`text-[9.5px] ${muted}`}>{name}</p>
+        <p className="text-[12px] leading-tight font-bold whitespace-nowrap text-primary-dark">{date}</p>
+        {time && <p className={`text-[9.5px] ${muted}`}>{time}</p>}
+      </div>
+    </div>
+  )
+}
+
+const Detail = ({ icon: Icon, children }: { icon: LucideIcon; children: string }) => (
+  <p className="flex items-start gap-2">
+    <Icon className="mt-0.5 size-3 shrink-0 text-primary" />
+    <span className="min-w-0 wrap-anywhere">{children}</span>
+  </p>
 )
 
-const Th = ({ right, children }: { right?: boolean; children: ReactNode }) => (
-  <th className={`py-2 pl-3 font-semibold whitespace-nowrap first:pl-0 ${right ? 'text-right' : 'text-left'}`}>{children}</th>
+const Heading = ({ children }: { children: ReactNode }) => (
+  <h2 className="mb-1.5 flex break-after-avoid items-center gap-2 text-[11.5px] font-bold text-primary-dark">
+    <span className="h-3 w-1 rounded-full bg-secondary" />
+    <span>{children}</span>
+  </h2>
+)
+
+/** The first one also draws the coloured bar behind the whole row, so no joins show between the headings. */
+const Th = ({ first, right, children }: { first?: boolean; right?: boolean; children: ReactNode }) => (
+  <th
+    className={`py-1.5 pl-3 text-[9.5px] font-semibold whitespace-nowrap text-primary-dark last:pr-3 ${right ? 'text-right' : 'text-left'}`}
+  >
+    {first && <span className="absolute inset-0 -z-10 rounded-lg bg-primary-100" />}
+    {children}
+  </th>
 )
 
 const GroupRow = ({ children }: { children: ReactNode }) => (
   <tr className="break-after-avoid">
-    <td colSpan={6} className="pt-2.5 pb-0.5 font-bold text-primary-dark">
+    <td colSpan={6} className="pt-2 pb-0.5 pl-3 font-bold normal-nums text-primary">
       {children}
     </td>
   </tr>
@@ -319,13 +385,13 @@ type ItemProps = { name: string; date: string; nights?: number; rate?: Paise; gs
 function Item({ name, date, nights, rate, gst, amount }: ItemProps) {
   const cell = 'py-1.5 pl-3 text-right whitespace-nowrap'
   return (
-    <tr className="break-inside-avoid border-b border-[#d9dfdc] last:border-b-0">
-      <td className="py-1.5 wrap-anywhere">{name}</td>
-      <td className="py-1.5 pl-3 whitespace-nowrap">{date}</td>
+    <tr className="break-inside-avoid border-b border-[#dfe7e5]">
+      <td className="py-1.5 pl-3 normal-nums wrap-anywhere">{name}</td>
+      <td className="py-1.5 pl-3 normal-nums whitespace-nowrap">{date}</td>
       <td className={cell}>{nights}</td>
       <td className={cell}>{rate !== undefined && plain(rate)}</td>
       <td className={cell}>{`${gst}%`}</td>
-      <td className={`${cell} font-semibold`}>{plain(amount)}</td>
+      <td className={`${cell} pr-3 font-semibold`}>{plain(amount)}</td>
     </tr>
   )
 }
@@ -342,11 +408,11 @@ function Sum({ label, amount, strong }: { label: string; amount: Paise; strong?:
 function GstTable({ rows }: { rows: ReturnType<typeof gstByRate> }) {
   const cell = 'py-1 text-right first:text-left'
   return (
-    <section>
-      <Heading>GST summary (₹)</Heading>
+    <section className="rounded-xl bg-primary-50 px-4 pt-3 pb-2">
+      <h2 className="mb-1 font-bold text-primary-dark">GST summary (₹)</h2>
       <table className="w-full text-[9.5px] tabular-nums">
         <thead>
-          <tr className="text-[#6b7672]">
+          <tr className={muted}>
             {['Rate', 'Taxable', 'CGST', 'SGST'].map((head) => (
               <th key={head} className={`${cell} font-medium`}>
                 {head}
@@ -356,7 +422,7 @@ function GstTable({ rows }: { rows: ReturnType<typeof gstByRate> }) {
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.rate} className="border-t border-[#d9dfdc]">
+            <tr key={r.rate} className="border-t border-[#cfdedb]">
               <td className={cell}>{`${r.rate}%`}</td>
               {[r.taxable, r.gst / 2, r.gst / 2].map((amount, i) => (
                 <td key={i} className={cell}>

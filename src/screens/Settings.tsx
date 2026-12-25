@@ -1,14 +1,16 @@
 import { type FormEvent, useState } from 'react'
 import { can, parseRupees, resortGstin, saveSettings } from '../rules.ts'
 import type { Data, Paise } from '../types.ts'
+import { isShared } from '../cloud.ts'
 import { Button, Card, ErrorNote, Field, Input, OwnerOnly, Page, Select } from '../ui.tsx'
 import { paperLogo, screenLogo } from '../logos.ts'
+import PeopleSettings from './PeopleSettings.tsx'
 import RecordSettings from './RecordSettings.tsx'
 import RoomSettings from './RoomSettings.tsx'
 import ScannerSettings from './ScannerSettings.tsx'
 import { type ScreenProps, useAction } from './props.ts'
 
-const tabs = ['Room settings', 'Resort, prices and GST', 'ID scanning', 'Records and backup'] as const
+const tabs = ['Room settings', 'Resort, prices and GST', 'ID scanning', 'Records and backup', 'People'] as const
 
 export default function Settings(props: ScreenProps) {
   const [tab, setTab] = useState<(typeof tabs)[number]>(tabs[0])
@@ -20,7 +22,7 @@ export default function Settings(props: ScreenProps) {
   return (
     <Page title="Settings">
       <div role="group" aria-label="Settings to show" className="flex flex-wrap gap-2">
-        {tabs.map((name) => (
+        {tabs.filter((name) => name !== 'People' || isShared).map((name) => (
           <button
             key={name}
             type="button"
@@ -41,6 +43,7 @@ export default function Settings(props: ScreenProps) {
       </div>
       {tab === tabs[2] && <ScannerSettings {...props} />}
       {tab === tabs[3] && <RecordSettings {...props} />}
+      {tab === tabs[4] && <PeopleSettings />}
     </Page>
   )
 }
@@ -117,7 +120,7 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
   const changeExtra = (i: number, part: Partial<Form['extras'][number]>) =>
     change({ extras: form.extras.map((x, n) => (n === i ? { ...x, ...part } : x)) })
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
     const { phone, otherPhone, ...resort } = form.resort
     const settings = {
@@ -143,7 +146,7 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
       withBreakfastPrice: amount(t.breakfast),
       maxGuests: wholeNumber(t.maxGuests),
     }))
-    setSaved(action.run(saveSettings(data, settings, roomTypes, role)))
+    setSaved(await action.run(saveSettings(data, settings, roomTypes, role)))
   }
 
   return (

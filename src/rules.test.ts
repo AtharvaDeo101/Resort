@@ -716,7 +716,7 @@ test('invoice numbers never repeat or skip, and start again each April', () => {
 test('the paper is an invoice only once the bill is final', () => {
   const d = fresh()
   const title = (status: BookingStatus) => invoiceTitle(find(d, (b) => b.status === status))
-  assert.deepEqual([title('Confirmed'), title('Checked-in'), title('Checked-out'), title('No-show')], ['Reservation confirmation', 'Provisional bill', 'Tax invoice', 'Booking closed'])
+  assert.deepEqual([title('Confirmed'), title('Checked-in'), title('Checked-out'), title('No-show')], ['Reservation confirmation', 'Tax Invoice', 'Tax Invoice', 'Booking closed'])
 })
 
 test('no payment above what is due is taken', () => {
@@ -747,7 +747,7 @@ test('one payment settles all the rooms, and they leave on one invoice', () => {
   const [a, b] = rooms.map((id) => byId(left, id))
   assert.equal(a.closed?.invoiceNo, b.closed?.invoiceNo)
   assert.deepEqual(invoiceRooms(left, b).map((x) => x.id), rooms)
-  assert.equal(printTitle([a, b]), 'Tax invoice')
+  assert.equal(printTitle([a, b]), 'Tax Invoice')
   assert.deepEqual([roomState(left, 'E5'), roomState(left, '103')], ['Dirty', 'Dirty'])
   // Left apart: two invoices, so both on one paper are only a summary
   const paid = ok(payRooms(d, rooms, cash(due / 100)))
@@ -842,6 +842,6 @@ test('starting fresh leaves the rooms and prices, and nothing about people', () 
   assert.deepEqual([empty.units.length, empty.settings, empty.roomTypes, empty.roomSpecs], [95, d.settings, d.roomTypes, d.roomSpecs])
   assert.ok(empty.units.every((u) => u.clean))
   const { settings: _, roomTypes: _t, roomSpecs: _s, units: _u, ...people } = empty
-  assert.ok(Object.values(people).every((list) => list.length === 0))
+  assert.ok(Object.values(people).every((list) => Array.isArray(list) && list.length === 0))
   refused(clearRecords(d, 'Receptionist'), /Only the owner/)
 })

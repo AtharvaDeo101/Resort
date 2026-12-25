@@ -352,10 +352,10 @@ async function printInvoice(rooms: Booking[]) {
 /** An invoice number has slashes, which a file name cannot. */
 function fileName(rooms: Booking[]): string {
   const title = printTitle(rooms)
-  return `${title} ${title === 'Tax invoice' ? rooms[0].closed!.invoiceNo!.replaceAll('/', '-') : numbersOf(rooms)}`
+  return `${title} ${(title === 'Tax Invoice' && rooms[0].closed?.invoiceNo?.replaceAll('/', '-')) || numbersOf(rooms)}`
 }
 
-function InvoiceForm({ data, guest, save }: { data: Data; guest: Guest; save: (next: Data) => void }) {
+function InvoiceForm({ data, guest, save }: { data: Data; guest: Guest; save: (next: Data) => Promise<boolean> }) {
   const action = useAction(save)
   const [address, setAddress] = useState(guest.address ?? '')
   const [email, setEmail] = useState(guest.email ?? '')
@@ -395,7 +395,7 @@ type MoneyFormProps = {
   button: string
   start: Paise
   onSave: (p: { amount: Paise; mode: PaymentMode; reference: string }) => ReturnType<typeof addPayment>
-  save: (next: Data) => void
+  save: (next: Data) => Promise<boolean>
 }
 
 function MoneyForm({ title, button, start, onSave, save }: MoneyFormProps) {
@@ -436,7 +436,7 @@ function MoneyForm({ title, button, start, onSave, save }: MoneyFormProps) {
 
 const other = 'Other'
 
-function ChargeForm({ data, booking, save }: { data: Data; booking: Booking; save: (next: Data) => void }) {
+function ChargeForm({ data, booking, save }: { data: Data; booking: Booking; save: (next: Data) => Promise<boolean> }) {
   const { extras } = data.settings
   const action = useAction(save)
   const [picked, setPicked] = useState(extras[0]?.name ?? other)
@@ -482,7 +482,7 @@ function ChargeForm({ data, booking, save }: { data: Data; booking: Booking; sav
   )
 }
 
-function StayForm({ data, booking, save }: { data: Data; booking: Booking; save: (next: Data) => void }) {
+function StayForm({ data, booking, save }: { data: Data; booking: Booking; save: (next: Data) => Promise<boolean> }) {
   const action = useAction(save)
   const today = data.settings.demoDate
   const [until, setUntil] = useState(addDays(booking.checkOut > today ? booking.checkOut : today, 1))
@@ -492,9 +492,9 @@ function StayForm({ data, booking, save }: { data: Data; booking: Booking; save:
   const early = earlyCheckOut(data, booking)
   const earlyNights = nightsBetween(booking.checkIn, early)
 
-  const extend = () => {
+  const extend = async () => {
     if (until <= booking.checkOut) return action.setError(`Choose a date after ${shortDate(booking.checkOut)}`)
-    if (action.run(changeStay(data, booking.id, { checkOut: until }))) return
+    if (await action.run(changeStay(data, booking.id, { checkOut: until }))) return
     const units = freeUnits(data, today, until, booking.adults + booking.children, booking.id, booking.extraBedPerNight > 0)
     setOffered(units.filter((u) => u.id !== booking.unitId && roomState(data, u.id) === 'Clean').map((u) => u.id))
   }

@@ -71,9 +71,9 @@ export default function Staff(props: ScreenProps) {
 function PersonPopup({ data, role, save, person, onClose }: ScreenProps & { person: Person; onClose: () => void }) {
   const action = useAction(save)
   const [form, setForm] = useState(person)
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (action.run(saveStaff(data, form, role))) onClose()
+    if (await action.run(saveStaff(data, form, role))) onClose()
   }
   return (
     <Popup title={person.id ? `Edit ${person.name}` : 'Add a person'} onClose={onClose}>

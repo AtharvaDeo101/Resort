@@ -14,12 +14,15 @@ import {
   SlidersHorizontal,
   Smartphone,
   type LucideIcon,
+  UserRound,
   Users,
 } from 'lucide-react'
 import { type FormEvent, useEffect, useState, useSyncExternalStore, type ComponentType } from 'react'
 import SmoothTab from '@/components/kokonutui/smooth-tab.tsx'
 import { getState, hasOwnerPassword, isOwnerPassword, loadRole, save, saveRole, search, subscribe } from './data.ts'
+import { isShared } from './cloud.ts'
 import { formatDate } from './dates.ts'
+import Gate, { AccountPopup } from './Login.tsx'
 import { screenLogo } from './logos.ts'
 import NotificationBell from './NotificationBell.tsx'
 import { can } from './rules.ts'
@@ -83,10 +86,18 @@ const onHashChange = (notify: () => void) => {
 }
 
 export default function App() {
-  const { data, error } = useSyncExternalStore(subscribe, getState)
+  const { data, error, place, user, offline, saving } = useSyncExternalStore(subscribe, getState)
+  if (place === 'open') return <Resort />
+  return <Gate place={place} settings={data.settings} role={user?.role} error={error} offline={offline} saving={saving} />
+}
+
+function Resort() {
+  const { data, error, user, offline, saving } = useSyncExternalStore(subscribe, getState)
   const hash = useSyncExternalStore(onHashChange, () => location.hash)
-  const [role, setRole] = useState(loadRole)
+  const [viewAs, setRole] = useState(loadRole)
+  const role = user?.role ?? viewAs
   const [asking, setAsking] = useState(false)
+  const [account, setAccount] = useState(false)
   const { resortName, resort } = data.settings
   const logo = screenLogo(resort)
   const view = (next: Role) => {
@@ -125,6 +136,17 @@ export default function App() {
             <a href={link('home')} className="-my-1.5 mr-auto shrink-0 focus-visible:outline-white">
               <img src={logo} alt={resortName} className="h-14 w-auto max-w-32 object-contain" />
             </a>
+            {isShared ? (
+              <button
+                type="button"
+                aria-label={`${user?.name}, ${role}. Your account`}
+                onClick={() => setAccount(true)}
+                className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-white/40 px-3 text-left hover:bg-white/10 focus-visible:outline-white md:order-last"
+              >
+                <UserRound aria-hidden className="size-5 shrink-0" />
+                <span className="hidden max-w-40 truncate sm:block">{user?.name}</span>
+              </button>
+            ) : (
             <label className="flex items-center gap-2 text-sm md:order-last">
               <span className="sr-only md:not-sr-only">View as</span>
               <select
@@ -140,6 +162,7 @@ export default function App() {
                 <option>Receptionist</option>
               </select>
             </label>
+            )}
             <Search key={hash} data={data} />
             <NotificationBell data={data} role={role} />
           </div>
@@ -151,6 +174,11 @@ export default function App() {
             />
           </div>
         </div>
+        {offline && (
+          <p role="alert" className="mx-auto mt-2 max-w-7xl rounded-xl bg-amber-200 px-4 py-3 text-amber-950 shadow-lg">
+            No internet. You can look at the last records, but nothing can be saved until it is back.
+          </p>
+        )}
         {error && (
           <p role="alert" className="mx-auto mt-2 max-w-7xl rounded-xl bg-red-700 px-4 py-3 text-white shadow-lg">
             {error}
@@ -252,6 +280,12 @@ export default function App() {
         </div>
       </footer>
 
+      {account && user && <AccountPopup {...user} onClose={() => setAccount(false)} />}
+      {saving && (
+        <p role="status" className="fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded-full bg-stone-900 px-4 py-2 text-white shadow-lg print:hidden">
+          Saving…
+        </p>
+      )}
       {asking && (
         <OwnerPassword
           onClose={() => setAsking(false)}
