@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from 'react'
 import { createPortal } from 'react-dom'
+import SlideToConfirm from '@/components/kokonutui/slide-to-confirm.tsx'
 import { GuestListPage } from '../filters.tsx'
 import {
   addCharge,
@@ -11,6 +12,7 @@ import {
   checkOut,
   checkOutRefusal,
   earlyCheckOut,
+  extraLines,
   freeUnits,
   guestName,
   leaveEarly,
@@ -18,13 +20,14 @@ import {
   nightsBetween,
   parseRupees,
   refundDue,
+  removeCharge,
   requestRefund,
   roomState,
   roomTypeOf,
   shortDate,
 } from '../rules.ts'
 import type { Booking, Data, Paise, PaymentMode } from '../types.ts'
-import { Button, Card, ErrorNote, Field, Input, Label, Page, Select } from '../ui.tsx'
+import { Button, Card, ErrorNote, Field, Input, Label, Page, Popup, PopupButtons, Select } from '../ui.tsx'
 import { type ScreenProps, useAction } from './props.ts'
 
 const modes: PaymentMode[] = ['Cash', 'UPI', 'Card', 'Bank']
@@ -76,6 +79,7 @@ function Balance({ amount }: { amount: Paise }) {
 
 function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Booking }) {
   const out = useAction(save)
+  const [removing, setRemoving] = useState('')
   const bill = billFor(data, booking)
   const refusal = checkOutRefusal(data, booking.id)
   const staying = booking.status === 'Checked-in'
@@ -88,10 +92,14 @@ function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Bo
     >
       <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
         <Card title={`Bill for ${booking.id}`} aside={booking.status}>
-          <BillLines data={data} booking={booking} bill={bill} />
-          <Button className="mt-4 w-full" onClick={() => window.print()}>
-            Print bill
-          </Button>
+          <BillLines data={data} booking={booking} bill={bill} onRemove={open ? setRemoving : undefined} />
+          <SlideToConfirm
+            className="mx-auto mt-4 max-w-72"
+            label="Slide to print bill"
+            confirmingLabel="Opening print"
+            doneLabel="Done"
+            onConfirm={() => window.print()}
+          />
         </Card>
 
         <div className="space-y-4">
@@ -138,8 +146,34 @@ function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Bo
           {staying && <StayForm key={`${booking.unitId}-${booking.checkOut}`} data={data} booking={booking} save={save} />}
         </div>
       </div>
+      {removing && <RemoveCharge data={data} bill={bill} chargeId={removing} save={save} onClose={() => setRemoving('')} />}
       <PrintedBill data={data} booking={booking} bill={bill} />
     </Page>
+  )
+}
+
+type RemoveProps = { data: Data; bill: Bill; chargeId: string; save: (next: Data) => void; onClose: () => void }
+
+function RemoveCharge({ data, bill, chargeId, save, onClose }: RemoveProps) {
+  const action = useAction(save)
+  const charge = bill.extras.find((e) => e.id === chargeId)
+  if (!charge) return null
+  return (
+    <Popup title={`Remove ${charge.description}?`} onClose={onClose}>
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (action.run(removeCharge(data, chargeId))) onClose()
+        }}
+      >
+        <p>
+          One charge from {shortDate(charge.date)} comes off the bill: {money(charge.amount + charge.gst)} with GST.
+        </p>
+        <ErrorNote>{action.error}</ErrorNote>
+        <PopupButtons onClose={onClose}>Remove</PopupButtons>
+      </form>
+    </Popup>
   )
 }
 
@@ -152,7 +186,9 @@ function Line({ label, amount, strong }: { label: string; amount: Paise; strong?
   )
 }
 
-function BillLines({ data, booking, bill }: { data: Data; booking: Booking; bill: Bill }) {
+type BillLinesProps = { data: Data; booking: Booking; bill: Bill; onRemove?: (chargeId: string) => void }
+
+function BillLines({ data, booking, bill, onRemove }: BillLinesProps) {
   const payments = data.payments.filter((p) => p.bookingId === booking.id)
   const nights = `${bill.nights} ${bill.nights === 1 ? 'night' : 'nights'}`
   return (
@@ -170,10 +206,21 @@ function BillLines({ data, booking, bill }: { data: Data; booking: Booking; bill
       )}
       {bill.extras.length > 0 && (
         <div className="py-1">
-          {bill.extras.map((e) => (
+          {extraLines(bill.extras).map((e) => (
             <div key={e.id}>
               <Line label={`${e.description}, ${shortDate(e.date)}`} amount={e.amount} />
               {e.gst > 0 && <Line label={`GST on ${e.description.toLowerCase()} (${e.gstRate}%)`} amount={e.gst} />}
+              {onRemove && (
+                <button
+                  type="button"
+                  aria-label={`Remove ${e.description}, ${shortDate(e.date)}`}
+                  className="min-h-11 pr-3 text-sm font-medium text-red-700 underline"
+                  onClick={() => onRemove(e.id)}
+                >
+                  {/* "Bonfire × 3" ordered with the booking is a single charge, so it goes as a whole */}
+                  {bill.extras.some((one) => one.id === e.id && one.amount !== e.amount) ? 'Remove one' : 'Remove'}
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -307,7 +354,8 @@ function ChargeForm({ data, booking, save }: { data: Data; booking: Booking; sav
         )}
         <p className="text-sm text-stone-600">{extra?.gstRate ?? 18}% GST is added.</p>
         <ErrorNote>{action.error}</ErrorNote>
-        <Button type="submit" className="w-full">
+        {/* The second click of a double-click must not charge the guest twice */}
+        <Button type="submit" className="w-full" onClick={(e) => e.detail > 1 && e.preventDefault()}>
           Add charge
         </Button>
       </form>

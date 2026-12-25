@@ -16,6 +16,7 @@ import {
   decideRefund,
   discountRefusal,
   endRepair,
+  extraLines,
   findClash,
   clashReason,
   freeUnits,
@@ -29,6 +30,7 @@ import {
   addStockItem,
   recordStock,
   refundDue,
+  removeCharge,
   removeUnit,
   requestRefund,
   type Result,
@@ -292,6 +294,38 @@ test('charges and payments are refused when invalid or after check-out', () => {
   const past = find(d, (b) => b.status === 'Checked-out').id
   refused(addCharge(d, past, dinner), /Checked-out/)
   refused(addPayment(d, past, cash(1)), /Checked-out/)
+})
+
+test('the same charge added again is one line with a count, and the bill still charges for each', () => {
+  let d = fresh()
+  const { id } = unpaidDeparture(d)
+  const before = billFor(d, byId(d, id))
+  const dinner = { description: 'Dinner', amount: rs(600), gstRate: 18 }
+  for (const charge of [dinner, { ...dinner, amount: rs(500) }, dinner]) d = ok(addCharge(d, id, charge))
+  const bill = billFor(d, byId(d, id))
+  const lines = extraLines(bill.extras).slice(before.extras.length)
+  assert.deepEqual(
+    lines.map((l) => [l.description, l.amount, l.gst]),
+    [['Dinner × 2', rs(1200), rs(216)], ['Dinner', rs(500), rs(90)]],
+  )
+  assert.equal(bill.total, before.total + rs(1700 + 306))
+})
+
+test('a charge added by mistake can be removed, one at a time, until the guest has left', () => {
+  const start = fresh()
+  const { id } = unpaidDeparture(start)
+  const dinner = { description: 'Dinner', amount: rs(600), gstRate: 18 }
+  const one = ok(addCharge(start, id, dinner))
+  const two = ok(addCharge(one, id, dinner))
+  const { id: chargeId } = two.charges.at(-1)!
+  const fixed = ok(removeCharge(two, chargeId))
+  assert.deepEqual(fixed, one)
+  refused(removeCharge(fixed, chargeId), /no longer on the bill/)
+  // Already paid: the money is owed back
+  const paid = ok(addPayment(one, id, cash(15768 + 708)))
+  assert.equal(refundDue(billFor(ok(removeCharge(paid, one.charges.at(-1)!.id)), byId(paid, id))), rs(708))
+  const old = start.charges.find((c) => byId(start, c.bookingId).status === 'Checked-out')!
+  refused(removeCharge(start, old.id), /Checked-out/)
 })
 
 // ---------- Refunds and cancelling ----------
