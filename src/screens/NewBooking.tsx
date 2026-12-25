@@ -232,8 +232,15 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
   return (
     <>
       <div className="relative h-40 md:h-74 xl:h-60">
-        {/* Taller than its title: it goes on behind the steps, down to the middle of the first box of the Guest step. */}
-        <div className="absolute inset-x-0 top-0 h-[26.25rem] overflow-hidden bg-primary-dark sm:h-[23.25rem] md:h-[30.75rem] lg:h-[28.25rem] xl:h-[24.75rem]">
+        {/* Taller than its title: it goes on behind the steps, down to the middle of the first box of the Guest step.
+            That box sits lower than on the other steps, to show more of the photo, so the photo is as much taller there. */}
+        <div
+          className={`absolute inset-x-0 top-0 overflow-hidden bg-primary-dark ${
+            step === 0
+              ? 'h-[29.25rem] sm:h-[26.25rem] md:h-[36.75rem] lg:h-[34.25rem] xl:h-[30.75rem]'
+              : 'h-[26.25rem] sm:h-[23.25rem] md:h-[30.75rem] lg:h-[28.25rem] xl:h-[24.75rem]'
+          }`}
+        >
           {/* Starts just under the pinned bar, so the sign shows. A mirrored copy fills the strip behind the bar. */}
           <div className="absolute inset-x-0 top-20 bottom-0 md:top-46 xl:top-32">
             <img src={scene} alt="" className="absolute size-full -translate-y-full -scale-y-100 object-cover object-[35%_18%]" />
@@ -270,7 +277,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
             if (step === last) finish('calendar')
             else open(step + 1)
           }}
-          className={`grid items-start gap-4 pt-6 ${step === 0 ? '' : 'lg:grid-cols-[minmax(0,1fr)_19rem]'}`}
+          className={`grid items-start gap-4 ${step === 0 ? 'pt-18 md:pt-30' : 'pt-6 lg:grid-cols-[minmax(0,1fr)_19rem]'}`}
         >
           <div className="min-w-0 space-y-4">
             <h2 ref={heading} tabIndex={-1} className="sr-only">
