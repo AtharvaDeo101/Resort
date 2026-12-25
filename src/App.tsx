@@ -16,11 +16,11 @@ import {
   type LucideIcon,
   Users,
 } from 'lucide-react'
-import { useEffect, useState, useSyncExternalStore, type ComponentType } from 'react'
+import { type FormEvent, useEffect, useState, useSyncExternalStore, type ComponentType } from 'react'
 import SmoothTab from '@/components/kokonutui/smooth-tab.tsx'
-import logo from './assets/sagar-logo.png'
-import { getState, loadRole, save, saveRole, search, subscribe } from './data.ts'
+import { getState, hasOwnerPassword, isOwnerPassword, loadRole, save, saveRole, search, subscribe } from './data.ts'
 import { formatDate } from './dates.ts'
+import { screenLogo } from './logos.ts'
 import NotificationBell from './NotificationBell.tsx'
 import { can } from './rules.ts'
 import RoomRings from './RoomRings.tsx'
@@ -35,7 +35,7 @@ import Rooms from './screens/Rooms.tsx'
 import Settings from './screens/Settings.tsx'
 import Staff from './screens/Staff.tsx'
 import type { Data, Role, ScreenName, ScreenProps } from './types.ts'
-import { Page } from './ui.tsx'
+import { ErrorNote, Field, Input, Page, Popup, PopupButtons } from './ui.tsx'
 
 const screens: Record<ScreenName, { label: string; Screen: ComponentType<ScreenProps> }> = {
   home: { label: 'Home', Screen: Home },
@@ -64,6 +64,9 @@ const icons: Record<ScreenName, LucideIcon> = {
 const footerLink = 'flex min-h-11 items-center gap-3 hover:underline focus-visible:outline-white md:min-h-9'
 const phoneBar: ScreenName[] = ['home', 'calendar', 'new-booking', 'rooms']
 
+/** '0240-2472372 / 73' is dialled as 02402472372. */
+const dial = (phone: string) => `tel:${phone.split(/[/,]/)[0].replace(/[^\d+]/g, '')}`
+
 const canOpen = (name: ScreenName, role: Role) => (name !== 'staff' && name !== 'settings') || can(role, name)
 
 const link = (name: ScreenName, params: Record<string, string> = {}) => {
@@ -83,6 +86,13 @@ export default function App() {
   const { data, error } = useSyncExternalStore(subscribe, getState)
   const hash = useSyncExternalStore(onHashChange, () => location.hash)
   const [role, setRole] = useState(loadRole)
+  const [asking, setAsking] = useState(false)
+  const { resortName, resort } = data.settings
+  const logo = screenLogo(resort)
+  const view = (next: Role) => {
+    setRole(next)
+    saveRole(next)
+  }
 
   const [path, query] = hash.replace(/^#\/?/, '').split('?')
   const allowed = (Object.keys(screens) as ScreenName[]).filter((name) => canOpen(name, role))
@@ -113,7 +123,7 @@ export default function App() {
           <div className="relative mx-auto flex max-w-7xl items-center gap-2 px-3 py-3 md:gap-4 md:px-4">
             {/* Taller than the row, into its padding, so the bar keeps its height */}
             <a href={link('home')} className="-my-1.5 mr-auto shrink-0 focus-visible:outline-white">
-              <img src={logo} alt={data.settings.resortName} width={538} height={408} className="h-14 w-auto" />
+              <img src={logo} alt={resortName} className="h-14 w-auto max-w-32 object-contain" />
             </a>
             <label className="flex items-center gap-2 text-sm md:order-last">
               <span className="sr-only md:not-sr-only">View as</span>
@@ -122,8 +132,8 @@ export default function App() {
                 value={role}
                 onChange={(e) => {
                   const next = e.target.value as Role
-                  setRole(next)
-                  saveRole(next)
+                  if (next === 'Owner' && hasOwnerPassword()) setAsking(true)
+                  else view(next)
                 }}
               >
                 <option>Owner</option>
@@ -186,8 +196,8 @@ export default function App() {
       <footer className="mt-8 border-t-4 border-secondary bg-primary-dark pb-36 text-white md:pb-20 print:hidden">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-8 md:grid-cols-[1.2fr_1fr_1.3fr]">
           <div>
-            <img src={logo} alt={data.settings.resortName} width={538} height={408} className="h-24 w-auto" />
-            <p className="mt-4 max-w-xs text-white/80">The ideal choice for stays and celebrations in Chhatrapati Sambhajinagar.</p>
+            <img src={logo} alt={resortName} className="h-24 w-auto max-w-56 object-contain object-left" />
+            {resort.tagline && <p className="mt-4 max-w-xs text-white/80">{resort.tagline}</p>}
           </div>
           <nav aria-labelledby="footer-pages">
             <h2 id="footer-pages" className="mb-2 font-semibold text-secondary">
@@ -208,38 +218,49 @@ export default function App() {
             <ul>
               <li className="flex gap-3 py-1.5">
                 <MapPin aria-hidden className="mt-0.5 size-5 shrink-0 text-secondary" />
-                Plot No. C-3, MIDC Industrial Area, Chikalthana, Chhatrapati Sambhajinagar, Maharashtra 431210
+                {resort.address.replaceAll('\n', ' ')}
               </li>
-              <li>
-                <a href="tel:+919359361415" className={footerLink}>
-                  <Smartphone aria-hidden className="size-5 shrink-0 text-secondary" />
-                  +91 93593 61415
-                </a>
-              </li>
-              <li>
-                <a href="tel:+912402472372" className={footerLink}>
-                  <Phone aria-hidden className="size-5 shrink-0 text-secondary" />
-                  0240-2472372 / 73
-                </a>
-              </li>
-              <li>
-                <a href="mailto:ajmerahotels@gmail.com" className={footerLink}>
-                  <Mail aria-hidden className="size-5 shrink-0 text-secondary" />
-                  ajmerahotels@gmail.com
-                </a>
-              </li>
+              {resort.phones.map((phone, i) => {
+                const Icon = i ? Phone : Smartphone
+                return (
+                  <li key={phone}>
+                    <a href={dial(phone)} className={footerLink}>
+                      <Icon aria-hidden className="size-5 shrink-0 text-secondary" />
+                      {phone}
+                    </a>
+                  </li>
+                )
+              })}
+              {resort.email && (
+                <li>
+                  <a href={`mailto:${resort.email}`} className={footerLink}>
+                    <Mail aria-hidden className="size-5 shrink-0 text-secondary" />
+                    {resort.email}
+                  </a>
+                </li>
+              )}
             </ul>
           </address>
         </div>
         <div className="border-t border-white/15">
           <div className="mx-auto flex max-w-7xl flex-col gap-1 px-4 py-4 text-sm text-white/80 md:flex-row md:justify-between">
             <p>
-              © {data.settings.demoDate.slice(0, 4)} {data.settings.resortName}, Chhatrapati Sambhajinagar
+              © {data.settings.demoDate.slice(0, 4)} {resortName}
             </p>
             <p>Bookings and events are subject to availability and confirmation.</p>
           </div>
         </div>
       </footer>
+
+      {asking && (
+        <OwnerPassword
+          onClose={() => setAsking(false)}
+          onOpen={() => {
+            view('Owner')
+            setAsking(false)
+          }}
+        />
+      )}
 
       <nav
         aria-label="Main"
@@ -260,6 +281,27 @@ export default function App() {
         })}
       </nav>
     </div>
+  )
+}
+
+function OwnerPassword({ onOpen, onClose }: { onOpen: () => void; onClose: () => void }) {
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (await isOwnerPassword(password)) onOpen()
+    else setError('That is not the owner’s password')
+  }
+  return (
+    <Popup title="Open the owner’s view" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-3">
+        <Field label="Owner’s password">
+          <Input type="password" autoComplete="off" autoFocus value={password} onChange={(e) => (setPassword(e.target.value), setError(''))} />
+        </Field>
+        <ErrorNote>{error}</ErrorNote>
+        <PopupButtons onClose={onClose}>Open</PopupButtons>
+      </form>
+    </Popup>
   )
 }
 

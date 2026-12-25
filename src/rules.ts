@@ -20,6 +20,7 @@ import type {
   PaymentMode,
   Percent,
   RepairBlock,
+  Resort,
   Role,
   RoomSpec,
   RoomType,
@@ -157,12 +158,29 @@ export function freeUnits(
   to: ISODate,
   guests: number,
   ignoreBookingId?: string,
+  extraBed = false,
 ): Unit[] {
   if (!(from < to)) return []
   return data.units.filter(
-    (u) => roomTypeOf(data, u.id).maxGuests >= guests && !findClash(data, u.id, from, to, ignoreBookingId),
+    (u) =>
+      roomHolds(data, u.id, extraBed) >= guests &&
+      (!extraBed || takesExtraBed(data, u.id)) &&
+      !findClash(data, u.id, from, to, ignoreBookingId),
   )
 }
+
+/** Only the rooms the owner marked. Until any room is marked, every room can. */
+export function takesExtraBed(data: Data, unitId: string): boolean {
+  const ids = data.roomSpecs.filter((s) => s.extraBed).map((s) => s.id)
+  const marked = data.units.filter((u) => u.specIds.some((id) => ids.includes(id)))
+  return !marked.length || marked.some((u) => u.id === unitId)
+}
+
+/** An extra bed is for one more guest. */
+export const roomHolds = (data: Data, unitId: string, extraBed: boolean) =>
+  roomTypeOf(data, unitId).maxGuests + (extraBed ? 1 : 0)
+
+export const noExtraBed = (unitId: string) => `An extra bed does not fit in ${unitId}`
 
 // ---------- Looking things up ----------
 
@@ -226,7 +244,14 @@ export const expectedTonight = (data: Data, unitId: string) =>
       b.checkOut > data.settings.demoDate,
   )
 
-/** Every room has exactly one status, so the counts always add up to all the rooms. */
+/**
+ * For counting and filtering. A room waiting for tonight's guest counts as Booked even while it is dirty or
+ * the last guest is still in it, so Booked always matches the arrivals.
+ */
+export const hasStatus = (data: Data, unitId: string, status: RoomStatus) =>
+  roomStatus(data, unitId) === status || (status === 'Booked' && !!expectedTonight(data, unitId))
+
+/** The room's one main status, which sets its colour. */
 export function roomStatus(data: Data, unitId: string): RoomStatus {
   const state = roomState(data, unitId)
   if (state !== 'Clean') return state
@@ -392,8 +417,72 @@ export const billFor = (data: Data, booking: Booking): Bill =>
     booking,
     data.charges.filter((c) => c.bookingId === booking.id),
     data.payments.filter((p) => p.bookingId === booking.id),
-    data.settings,
+    { ...data.settings, ...booking.closed?.gst },
   )
+
+// ---------- Invoice numbers ----------
+
+/** April to March: '2026-12-25' is in '26-27'. */
+export function financialYear(date: ISODate): string {
+  const start = Number(date.slice(2, 4)) - (date.slice(5, 7) < '04' ? 1 : 0)
+  return [start, start + 1].map((y) => String((y + 100) % 100).padStart(2, '0')).join('-')
+}
+
+/** One unbroken series for each financial year, such as SR/26-27/0042. At most 16 characters, as GST asks. */
+export function nextInvoiceNo(data: Data, date: ISODate): string {
+  const year = `/${financialYear(date)}/`
+  const used = data.bookings.map((b) => b.closed?.invoiceNo?.split(year)[1]).map(Number)
+  return `${data.settings.resort.prefix}${year}${String(Math.max(0, ...used.filter(Number.isFinite)) + 1).padStart(4, '0')}`
+}
+
+/** Fixes the date, GST rates and invoice number of these bookings for good. They share one invoice. */
+function close(data: Data, bookingIds: string[], date = data.settings.demoDate): Data {
+  const { roomGstLow, roomGstHigh, roomGstLimit } = data.settings
+  const invoiceNo = nextInvoiceNo(data, date)
+  return {
+    ...data,
+    bookings: data.bookings.map((b) => {
+      if (!bookingIds.includes(b.id)) return b
+      const closed = { date, gst: { roomGstLow, roomGstHigh, roomGstLimit } }
+      return { ...b, closed: billFor(data, b).total > 0 ? { ...closed, invoiceNo } : closed }
+    }),
+  }
+}
+
+/** For bookings that ended before invoices had their own numbers. Numbered in the order they ended. */
+export function closeOldBookings(data: Data): Data {
+  const endOf = (b: Booking) =>
+    b.status === 'Checked-out'
+      ? b.checkOut
+      : (data.charges.find((c) => c.bookingId === b.id)?.date ??
+        (b.checkIn < data.settings.demoDate ? b.checkIn : data.settings.demoDate))
+  return data.bookings
+    .filter((b) => !isActive(b) && !b.closed)
+    .map((b) => ({ id: b.id, date: endOf(b) }))
+    .toSorted((a, b) => a.date.localeCompare(b.date))
+    .reduce((next, { id, date }) => close(next, [id], date), data)
+}
+
+/** The name for one or more rooms on one paper. Rooms invoiced apart already have their invoices, so this is only a summary. */
+export function printTitle(bookings: Booking[]): string {
+  const [first, ...rest] = bookings
+  if (rest.every((b) => b.closed?.invoiceNo === first.closed?.invoiceNo && b.status === first.status)) return invoiceTitle(first)
+  return 'Combined bill'
+}
+
+/** 'SR-1001', or 'SR-1001 to SR-1004' for a group. */
+export const numbersOf = (bookings: Booking[]) =>
+  bookings.length === 1 ? bookings[0].id : `${bookings[0].id} to ${bookings.at(-1)!.id}`
+
+/** At the bottom of every page, printed or in the PDF. */
+export function pageFooter(data: Data, bookings: Booking[]): string {
+  const title = printTitle(bookings)
+  return `${data.settings.resortName}  |  ${title} ${title === 'Tax invoice' ? bookings[0].closed!.invoiceNo : numbersOf(bookings)}`
+}
+
+/** The rooms printed together: all that share this booking's invoice, or just this one. */
+export const invoiceRooms = (data: Data, booking: Booking): Booking[] =>
+  booking.closed?.invoiceNo ? data.bookings.filter((b) => b.closed?.invoiceNo === booking.closed?.invoiceNo) : [booking]
 
 /** Extras can be added any time during the stay, or in advance. */
 export function addCharge(
@@ -419,11 +508,26 @@ export function addCharge(
 
 export type NewPayment = { amount: Paise; mode: PaymentMode; reference: string }
 
-export function addPayment(data: Data, bookingId: string, payment: NewPayment): Result {
-  const booking = bookingOf(data, bookingId)
-  if (!isActive(booking)) return refuse(`${booking.id} is ${booking.status}, so payments cannot be added`)
+export const addPayment = (data: Data, bookingId: string, payment: NewPayment): Result =>
+  payRooms(data, [bookingId], payment)
+
+/** One payment for one or more rooms. It settles the first room, then the next. Never more than is due. */
+export function payRooms(data: Data, bookingIds: string[], payment: NewPayment): Result {
+  const bookings = bookingIds.map((id) => bookingOf(data, id))
+  const closed = bookings.find((b) => !isActive(b))
+  if (closed) return refuse(`${closed.id} is ${closed.status}, so payments cannot be added`)
   if (!isPositive(payment.amount)) return refuse('Enter an amount above zero')
-  return done(withPayment(data, bookingId, payment, { kind: 'Received' }))
+  const dues = bookings.map((b) => ({ id: b.id, due: Math.max(0, billFor(data, b).balance) }))
+  const total = dues.reduce((n, d) => n + d.due, 0)
+  if (payment.amount > total) return refuse(total ? `Only ${money(total)} is due` : 'Nothing is due, so no payment can be added')
+  let left = payment.amount
+  let next = data
+  for (const { id, due } of dues) {
+    const amount = Math.min(left, due)
+    left -= amount
+    if (amount) next = withPayment(next, id, { ...payment, amount }, { kind: 'Received' })
+  }
+  return done(next)
 }
 
 type PaymentKind = { kind: 'Received' } | { kind: 'Refunded'; approval: 'Requested' | 'Approved' | 'Rejected' }
@@ -450,12 +554,16 @@ const refundKind = (role: Role): PaymentKind => ({
   approval: can(role, 'approve refunds') ? 'Approved' : 'Requested',
 })
 
-/** What the printed bill is called: a confirmation until the guest arrives. */
-export const invoiceTitle = (booking: Booking) => (booking.status === 'Confirmed' ? 'Reservation confirmation' : 'Tax invoice')
+/** What the printed bill is called. It is an invoice only once it is final and has its number. */
+export function invoiceTitle(booking: Booking): string {
+  if (booking.closed) return booking.closed.invoiceNo ? 'Tax invoice' : 'Booking closed'
+  return booking.status === 'Confirmed' ? 'Reservation confirmation' : 'Provisional bill'
+}
 
 /** The resort's GST number, used until the owner saves a different one in Settings. */
 export const resortGstin = (settings: Settings) => settings.gstin ?? '27AAJPA2111R2ZQ'
 
+const isEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
 const isGstin = (gstin: string) => /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)
 const cleanGstin = (text: string) => text.replace(/\s/g, '').toUpperCase()
 const badGstin = 'A GSTIN has 15 letters and numbers. Check it, or leave it blank'
@@ -469,7 +577,7 @@ export function checkGuestDetails(
   const address = details.address.replace(/\s+/g, ' ').trim()
   const email = details.email.trim()
   const gstin = cleanGstin(details.gstin)
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+  if (email && !isEmail(email))
     return { ok: false, reason: 'Enter a full email address, or leave it blank' }
   if (gstin && !isGstin(gstin)) return { ok: false, reason: badGstin }
   return { ok: true, details: { address: address || undefined, email: email || undefined, gstin: gstin || undefined } }
@@ -538,9 +646,11 @@ export function changeStay(
     if (next.checkIn < today) return refuse('Check-in cannot be in the past')
   }
   if (next.checkOut !== booking.checkOut && next.checkOut < today) return refuse('Check-out cannot be in the past')
-  const type = roomTypeOf(data, next.unitId)
-  if (next.adults + next.children > type.maxGuests)
-    return refuse(`${next.unitId} holds ${type.maxGuests} guests; this booking has ${next.adults + next.children}`)
+  const bed = next.extraBedPerNight > 0
+  if (bed && next.unitId !== booking.unitId && !takesExtraBed(data, next.unitId)) return refuse(noExtraBed(next.unitId))
+  const most = roomHolds(data, next.unitId, bed)
+  if (next.adults + next.children > most)
+    return refuse(`${next.unitId} holds ${most} guests; this booking has ${next.adults + next.children}`)
   // Nights already spent in the house cannot clash with anything, only the ones still to come.
   const from = booking.status === 'Checked-in' && next.checkIn < today ? today : next.checkIn
   const clash = findClash(data, next.unitId, from, next.checkOut, booking.id)
@@ -554,6 +664,50 @@ export function changeStay(
     return done(withClean(withBooking(data, next), booking.unitId, false))
   }
   return done(withBooking(data, next))
+}
+
+export type BookingEdit = Pick<Booking, 'adults' | 'children' | 'mealPlan' | 'discountPerNight' | 'source'> & {
+  extraBed: boolean
+  requests: string
+}
+
+/** Everything about a booking except its room and dates, which changeStay handles. A new price covers every night. */
+export function editBooking(data: Data, bookingId: string, edit: BookingEdit): Result {
+  const booking = bookingOf(data, bookingId)
+  if (!isActive(booking)) return refuse(`${booking.id} is ${booking.status}, so it cannot be changed`)
+  if (!Number.isInteger(edit.adults) || edit.adults < 1) return refuse('A booking needs at least one adult')
+  if (!Number.isInteger(edit.children) || edit.children < 0) return refuse('Enter the number of children')
+  if (booking.status === 'Checked-in' && edit.adults !== booking.adults)
+    return refuse('IDs are already recorded for the adults, so their number cannot change after check-in')
+  const hadBed = booking.extraBedPerNight > 0
+  if (edit.extraBed && !hadBed && !takesExtraBed(data, booking.unitId)) return refuse(noExtraBed(booking.unitId))
+  const most = roomHolds(data, booking.unitId, edit.extraBed)
+  if (edit.adults + edit.children > most)
+    return refuse(`${booking.unitId} holds ${most} guests${edit.extraBed ? ' with an extra bed' : ''}`)
+
+  // The price agreed when booked stays, plus or minus what breakfast costs now.
+  const type = roomTypeOf(data, booking.unitId)
+  const breakfast = type.withBreakfastPrice - type.roomOnlyPrice
+  const change = edit.mealPlan === booking.mealPlan ? 0 : edit.mealPlan === 'With breakfast' ? breakfast : -breakfast
+  const pricePerNight = booking.pricePerNight + change
+  if (!isPositive(pricePerNight)) return refuse('This meal plan does not suit the agreed price')
+  if (change || edit.discountPerNight !== booking.discountPerNight) {
+    const refusal = discountRefusal(pricePerNight, edit.discountPerNight, data.settings.discountLimit)
+    if (refusal) return refuse(refusal === 'Needs manager approval' ? `The discount is above ${data.settings.discountLimit}% of the price` : refusal)
+  }
+  return done(
+    withBooking(data, {
+      ...booking,
+      adults: edit.adults,
+      children: edit.children,
+      mealPlan: edit.mealPlan,
+      source: edit.source,
+      pricePerNight,
+      discountPerNight: edit.discountPerNight,
+      extraBedPerNight: !edit.extraBed ? 0 : hadBed ? booking.extraBedPerNight : data.settings.extraBedPrice,
+      requests: edit.requests.trim() || undefined,
+    }),
+  )
 }
 
 /** The last day charged if the guest leaves today: nights stayed, at least one. */
@@ -633,8 +787,10 @@ export function saveIdDocument(data: Data, doc: Omit<IdDocument, 'id' | 'guestId
   return done({ ...data, idDocuments: [...data.idDocuments, saved] })
 }
 
-export const removeIdDocument = (data: Data, id: string): Result =>
-  done({ ...data, idDocuments: data.idDocuments.filter((d) => d.id !== id) })
+export function removeIdDocument(data: Data, id: string, role: Role): Result {
+  if (!can(role, 'settings')) return ownerOnly('delete a scanned ID')
+  return done({ ...data, idDocuments: data.idDocuments.filter((d) => d.id !== id) })
+}
 
 /** Documents already saved keep the sides they have. */
 export function setTwoSided(data: Data, idType: IdType, on: boolean, role: Role): Result {
@@ -658,21 +814,50 @@ export function checkOutRefusal(data: Data, bookingId: string): string | null {
   return null
 }
 
-export function checkOut(data: Data, bookingId: string): Result {
-  const refusal = checkOutRefusal(data, bookingId)
-  if (refusal) return refuse(refusal)
-  const booking = bookingOf(data, bookingId)
-  return done(withClean(withBooking(data, { ...booking, status: 'Checked-out' }), booking.unitId, false))
+export const checkOut = (data: Data, bookingId: string): Result => checkOutRooms(data, [bookingId])
+
+/** All of these rooms leave together, on one invoice, or none do. */
+export function checkOutRooms(data: Data, bookingIds: string[]): Result {
+  let next = data
+  for (const id of bookingIds) {
+    const booking = bookingOf(data, id)
+    const refusal = checkOutRefusal(data, id)
+    if (refusal) return refuse(bookingIds.length > 1 ? `${booking.unitId}: ${refusal}` : refusal)
+    next = withClean(withBooking(next, { ...booking, status: 'Checked-out' }), booking.unitId, false)
+  }
+  return done(close(next, bookingIds))
+}
+
+type Ending = 'Cancelled' | 'No-show'
+
+export const cancelBooking = (data: Data, bookingId: string, status: Ending, refund: NewPayment, role: Role): Result =>
+  cancelRooms(data, [bookingId], status, refund, role)
+
+/** Cancels all of these rooms or none. The refund comes out of the first room's advance, then the next. */
+export function cancelRooms(data: Data, bookingIds: string[], status: Ending, refund: NewPayment, role: Role): Result {
+  const paid = bookingIds.map((id) => paidSoFar(data, bookingOf(data, id)))
+  const all = paid.reduce((n, p) => n + p, 0)
+  if (refund.amount > all) return refuse(`The guest has paid ${money(all)}, so no more than that can be returned`)
+  let left = refund.amount
+  let next = data
+  for (const [i, id] of bookingIds.entries()) {
+    // A bad amount goes to cancelRoom as it is, which refuses it
+    const amount = left > 0 ? Math.min(left, paid[i]) : left
+    left -= amount
+    const result = cancelRoom(next, id, status, { ...refund, amount }, role)
+    if (!result.ok) return result
+    next = result.data
+  }
+  return done(close(next, bookingIds))
+}
+
+function paidSoFar(data: Data, booking: Booking): Paise {
+  const { received, refunded } = billFor(data, booking)
+  return received - refunded
 }
 
 /** Staff choose how much of the advance to return. The rest is kept as a cancellation charge. */
-export function cancelBooking(
-  data: Data,
-  bookingId: string,
-  status: 'Cancelled' | 'No-show',
-  refund: NewPayment,
-  role: Role,
-): Result {
+function cancelRoom(data: Data, bookingId: string, status: Ending, refund: NewPayment, role: Role): Result {
   const booking = bookingOf(data, bookingId)
   const refusal = statusRefusal(booking.status, status)
   if (refusal) return refuse(refusal)
@@ -680,9 +865,8 @@ export function cancelBooking(
     return refuse(`The guest is not due until ${shortDate(booking.checkIn)}`)
   const bill = billFor(data, booking)
   if (bill.refundsWaiting) return refuse('A refund is already waiting for the owner. Decide that one first')
-  const paid = bill.received - bill.refunded
+  const paid = paidSoFar(data, booking)
   if (!Number.isSafeInteger(refund.amount) || refund.amount < 0) return refuse('Enter a refund of zero or more')
-  if (refund.amount > paid) return refuse(`The guest has paid ${money(paid)}, so no more than that can be returned`)
 
   // Extras ordered in advance were never served, so they leave the bill.
   const charges = data.charges.filter((c) => c.bookingId !== bookingId)
@@ -823,7 +1007,40 @@ export function presentCount(data: Data) {
 
 // ---------- Settings ----------
 
-/** Saved bookings keep their price per night. New GST rates apply to every bill, open or closed. */
+/** Tidied, or why it cannot be saved. */
+function checkResort(resort: Resort): { ok: true; resort: Resort } | { ok: false; reason: string } {
+  const prefix = resort.prefix.trim().toUpperCase()
+  // 4 letters at most, so an invoice number stays within the 16 characters GST allows
+  if (!/^[A-Z]{1,4}$/.test(prefix)) return { ok: false, reason: 'Booking numbers start with 1 to 4 letters, such as SR' }
+  const address = resort.address
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('\n')
+  if (!address) return { ok: false, reason: 'Enter the resort’s address' }
+  const phones = resort.phones.map((p) => p.trim()).filter(Boolean)
+  if (!phones.length) return { ok: false, reason: 'Enter a phone number for the resort' }
+  const email = resort.email.trim()
+  if (email && !isEmail(email)) return { ok: false, reason: 'Enter the resort’s full email address, or leave it blank' }
+  return { ok: true, resort: { ...resort, prefix, address, phones, email, tagline: resort.tagline.trim() } }
+}
+
+/** A type with an empty id is new. One that is left out is removed, if no room uses it. */
+function checkRoomTypes(data: Data, roomTypes: RoomType[]): { ok: true; roomTypes: RoomType[] } | { ok: false; reason: string } {
+  if (!roomTypes.length) return { ok: false, reason: 'Keep at least one room type' }
+  const saved: RoomType[] = []
+  for (const type of roomTypes) {
+    const name = type.name.replace(/\s+/g, ' ').trim()
+    if (!name) return { ok: false, reason: 'Enter a name for every room type' }
+    if (saved.some((t) => t.name.toLowerCase() === name.toLowerCase())) return { ok: false, reason: `${name} is in the room types twice` }
+    saved.push({ ...type, name, beds: type.beds.trim(), id: type.id || newId('t', [...data.roomTypes, ...saved]) })
+  }
+  const gone = data.roomTypes.find((t) => !saved.some((s) => s.id === t.id) && data.units.some((u) => u.roomTypeId === t.id))
+  if (gone) return { ok: false, reason: `${gone.name} still has rooms. Give them another type first` }
+  return { ok: true, roomTypes: saved }
+}
+
+/** Saved bookings keep their price per night, and closed ones their GST rates. Open bills follow the new rates. */
 export function saveSettings(data: Data, settings: Settings, roomTypes: RoomType[], role: Role): Result {
   if (!can(role, 'settings')) return ownerOnly('change settings')
   if (!settings.resortName.trim()) return refuse('Enter the resort name')
@@ -847,7 +1064,36 @@ export function saveSettings(data: Data, settings: Settings, roomTypes: RoomType
   ]
   if (!prices.every(isPositive)) return refuse('Every price must be above zero')
   if (!roomTypes.every((t) => isPositive(t.maxGuests))) return refuse('Maximum guests must be a whole number above zero')
-  return done({ ...data, settings: { ...settings, resortName: settings.resortName.trim(), website, gstin: gstin || undefined, extras }, roomTypes })
+  const types = checkRoomTypes(data, roomTypes)
+  if (!types.ok) return types
+  const own = checkResort(settings.resort)
+  if (!own.ok) return own
+  return done({
+    ...data,
+    settings: { ...settings, resortName: settings.resortName.trim(), resort: own.resort, website, gstin: gstin || undefined, extras },
+    roomTypes: types.roomTypes,
+  })
+}
+
+/** Removes every guest, booking, bill, scan, repair, stock movement and staff record. The resort itself stays set up. */
+export function clearRecords(data: Data, role: Role): Result {
+  if (!can(role, 'settings')) return ownerOnly('clear the records')
+  return done({
+    ...data,
+    log: [],
+    units: data.units.map(({ id, roomTypeId, specIds }) => ({ id, roomTypeId, specIds, clean: true })),
+    repairBlocks: [],
+    guests: [],
+    bookings: [],
+    guestIds: [],
+    idDocuments: [],
+    charges: [],
+    payments: [],
+    stockItems: [],
+    stockMovements: [],
+    staff: [],
+    attendance: [],
+  })
 }
 
 /** Only ones still on the owner's list, each once. */
@@ -868,7 +1114,9 @@ export function saveUnit(data: Data, unitId: string, change: { roomTypeId: strin
   if (!can(role, 'settings')) return ownerOnly('change a room')
   const type = data.roomTypes.find((t) => t.id === change.roomTypeId)
   if (!type) return refuse('Choose a room type')
-  const tooMany = data.bookings.find((b) => b.unitId === unitId && isActive(b) && b.adults + b.children > type.maxGuests)
+  const tooMany = data.bookings.find(
+    (b) => b.unitId === unitId && isActive(b) && b.adults + b.children > type.maxGuests + (b.extraBedPerNight ? 1 : 0),
+  )
   if (tooMany && roomTypeOf(data, unitId).id !== type.id)
     return refuse(`${tooMany.id} has ${tooMany.adults + tooMany.children} guests in ${unitId}, but ${type.name} holds ${type.maxGuests}`)
   const specIds = knownSpecs(data, change.specIds)

@@ -10,6 +10,7 @@ import {
   decideRefund,
   expectedTonight,
   guestName,
+  hasStatus,
   markRoom,
   money,
   monthRevenue,
@@ -42,7 +43,9 @@ const actions: { label: string; icon: LucideIcon; to: ScreenName; details?: Reco
 export default function Home({ data, role, save, go }: ScreenProps) {
   const s = todaySummary(data)
   const today = data.settings.demoDate
-  const having = (status: RoomStatus) => data.units.filter((u) => roomStatus(data, u.id) === status).length
+  const having = (status: RoomStatus) => data.units.filter((u) => hasStatus(data, u.id, status)).length
+  const notReady = data.units.filter((u) => hasStatus(data, u.id, 'Booked') && roomStatus(data, u.id) !== 'Booked').length
+  const share = s.units ? Math.round((s.occupied / s.units) * 100) : 0
   const dues = s.dues.reduce((n, d) => n + d.balance, 0)
   const neededDirty = s.arrivals.filter((b) => ['Dirty', 'Cleaning'].includes(roomState(data, b.unitId))).length
   const late = (n: number) => (n ? `${n} late` : '')
@@ -76,8 +79,8 @@ export default function Home({ data, role, save, go }: ScreenProps) {
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
         <Stat label="Total rooms" value={s.units} note={having('Out of order') ? `${having('Out of order')} out of order` : ''} edge="border-t-primary" onOpen={() => go('rooms')} />
         <Stat label="Available" value={having('Available')} note="Ready to sell" edge="border-t-emerald-500" onOpen={rooms('Available')} />
-        <Stat label="Booked" value={having('Booked')} note="Guest to arrive" edge="border-t-violet-500" onOpen={rooms('Booked')} />
-        <Stat label="Occupied" value={having('Occupied')} note={count(s.guests, 'guest')} edge="border-t-sky-500" onOpen={rooms('Occupied')} />
+        <Stat label="Booked" value={having('Booked')} note={notReady ? `${notReady} not ready` : 'Guest to arrive'} urgent={notReady > 0} edge="border-t-violet-500" onOpen={rooms('Booked')} />
+        <Stat label="Occupied" value={having('Occupied')} note={`${count(s.guests, 'guest')}, ${share}% full`} edge="border-t-sky-500" onOpen={rooms('Occupied')} />
         <Stat
           label="Dirty"
           value={having('Dirty')}
@@ -172,9 +175,14 @@ function Stat({ label, value, note, edge, urgent, onOpen }: StatProps) {
 function RoomBoard({ data, go }: Pick<ScreenProps, 'data' | 'go'>) {
   const [picked, setPicked] = useState<RoomStatus>()
   const rooms = data.units.map((u) => ({ unit: u, status: roomStatus(data, u.id) }))
-  const listed = rooms.filter((r) => r.status === picked)
+  const listed = rooms.filter((r) => picked && hasStatus(data, r.unit.id, picked))
 
   const detail = (unitId: string) => {
+    const waiting = expectedTonight(data, unitId)
+    if (picked === 'Booked' && waiting) {
+      const status = roomStatus(data, unitId)
+      return `For ${guestName(data, waiting.guestId)}${status === 'Booked' ? '' : `, ${status.toLowerCase()} now`}`
+    }
     const guest = occupant(data, unitId)
     if (guest) return `${guestName(data, guest.guestId)}, until ${shortDate(guest.checkOut)}`
     const repair = repairToday(data, unitId)
@@ -195,7 +203,7 @@ function RoomBoard({ data, go }: Pick<ScreenProps, 'data' | 'go'>) {
             className="flex min-h-11 items-center gap-1.5 rounded-lg border border-stone-300 px-1.5 hover:bg-stone-50 aria-pressed:border-primary aria-pressed:ring-1 aria-pressed:ring-primary"
           >
             <RoomLabel state={status} />
-            <span className="font-semibold tabular-nums">{rooms.filter((r) => r.status === status).length}</span>
+            <span className="font-semibold tabular-nums">{rooms.filter((r) => hasStatus(data, r.unit.id, status)).length}</span>
           </button>
         ))}
       </div>
@@ -260,50 +268,50 @@ function Activities({ data, save, go }: Pick<ScreenProps, 'data' | 'save' | 'go'
     .filter((u) => ['Dirty', 'Cleaning'].includes(roomState(data, u.id)))
     .map((u) => ({ unit: u, next: s.arrivals.find((b) => b.unitId === u.id) }))
     .toSorted((a, b) => Number(!!b.next) - Number(!!a.next))
-  const { occupied, units, guests, dues } = s
-  const share = units ? Math.round((occupied / units) * 100) : 0
+  const { dues } = s
 
+  // Two columns that fill up on their own, so a short list leaves no gap above the next one
   return (
-    <div className="grid items-start gap-4 max-lg:order-first xl:grid-cols-2">
-      <Card title="Upcoming check-ins" aside={s.arrivals.length}>
-        <Rows empty="No one is left to check in today.">
-          {s.arrivals.map((b) => (
-            <Row key={b.id} booking={b} name={guestName(data, b.guestId)} onOpen={() => go('check-in', b.id)}>
-              {b.checkIn < today && <Label tone="red">Due {shortDate(b.checkIn)}</Label>}
-              <RoomLabel state={roomState(data, b.unitId)} />
-            </Row>
-          ))}
-        </Rows>
-      </Card>
-      <Card title="Expected check-outs" aside={s.departures.length}>
-        <Rows empty="No one is left to check out today.">
-          {s.departures.map((b) => {
-            const { balance } = billFor(data, b)
-            return (
-              <Row key={b.id} booking={b} name={guestName(data, b.guestId)} onOpen={() => go('check-out', b.id)}>
-                {b.checkOut < today && <Label tone="red">Due {shortDate(b.checkOut)}</Label>}
-                <span className={`tabular-nums ${balance > 0 ? 'font-semibold text-red-800' : ''}`}>
-                  {balance > 0 ? `${money(balance)} due` : balance < 0 ? `${money(-balance)} to return` : 'Paid'}
-                </span>
+    <div className="grid items-start gap-3 max-lg:order-first xl:grid-cols-2">
+      <div className="min-w-0 space-y-3">
+        <Card title="Upcoming check-ins" aside={s.arrivals.length}>
+          <Rows empty="No one is left to check in today.">
+            {s.arrivals.map((b) => (
+              <Row key={b.id} booking={b} name={guestName(data, b.guestId)} onOpen={() => go('check-in', b.id)}>
+                {b.checkIn < today && <Label tone="red">Due {shortDate(b.checkIn)}</Label>}
+                <RoomLabel state={roomState(data, b.unitId)} />
               </Row>
-            )
-          })}
-        </Rows>
-      </Card>
-      <Card title="Rooms to clean" aside={toClean.length}>
-        <Cleaning data={data} save={save} rooms={toClean} />
-      </Card>
-      <Card title="Guests in the house" aside={`${share}% full`}>
-        <div aria-hidden className="mb-2 h-2 overflow-hidden rounded-full bg-stone-200">
-          <div className="h-full bg-sky-600" style={{ width: `${share}%` }} />
-        </div>
-        <p>
-          {count(guests, 'guest')} in {occupied} of {count(units, 'room')}.
-        </p>
-        <button type="button" className="min-h-11 font-medium text-primary underline" onClick={() => go('check-out')}>
-          {dues.length ? `${count(dues.length, 'room')} with money due` : 'Everyone has paid'}
-        </button>
-      </Card>
+            ))}
+          </Rows>
+        </Card>
+      </div>
+      <div className="min-w-0 space-y-3">
+        <Card
+          title="Expected check-outs"
+          aside={
+            <button type="button" className="font-medium text-primary underline" onClick={() => go('check-out')}>
+              {dues.length ? `${count(dues.length, 'room')} in the house with money due` : 'Everyone in the house has paid'}
+            </button>
+          }
+        >
+          <Rows empty="No one is left to check out today.">
+            {s.departures.map((b) => {
+              const { balance } = billFor(data, b)
+              return (
+                <Row key={b.id} booking={b} name={guestName(data, b.guestId)} onOpen={() => go('check-out', b.id)}>
+                  {b.checkOut < today && <Label tone="red">Due {shortDate(b.checkOut)}</Label>}
+                  <span className={`tabular-nums ${balance > 0 ? 'font-semibold text-red-800' : ''}`}>
+                    {balance > 0 ? `${money(balance)} due` : balance < 0 ? `${money(-balance)} to return` : 'Paid'}
+                  </span>
+                </Row>
+              )
+            })}
+          </Rows>
+        </Card>
+        <Card title="Rooms to clean" aside={toClean.length}>
+          <Cleaning data={data} save={save} rooms={toClean} />
+        </Card>
+      </div>
     </div>
   )
 }

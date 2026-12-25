@@ -1,20 +1,20 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { getState } from './data.ts'
 import { loadImage, removeImages, saveImages } from './idImages.ts'
-import { idTypes, missingSide, removeIdDocument, requiredSides, saveIdDocument, shortDate, sideName } from './rules.ts'
+import { can, idTypes, missingSide, removeIdDocument, requiredSides, saveIdDocument, shortDate, sideName } from './rules.ts'
 import { type ScanArea, scanPage, useScanners } from './scanner.ts'
 import { useAction } from './screens/props.ts'
 import type { Booking, IdDocument, IdSide, IdType, ScreenProps } from './types.ts'
 import { Button, ErrorNote, Field, Input, Label, Popup, Select } from './ui.tsx'
 
-type Props = Pick<ScreenProps, 'data' | 'save'>
+type Props = Pick<ScreenProps, 'data' | 'role' | 'save'>
 
 const steps = ['Collect', 'Scan', 'Submit']
 const areas: Record<string, ScanArea> = { 'Card or passport': 'card', 'Full page (A4)': 'page' }
 
 /** Collect, scan and submit one adult's ID. Which sides are asked for comes from Settings. */
 export function ScanPopup(
-  props: Props & {
+  props: Omit<Props, 'role'> & {
     booking: Booking
     adult: number
     name: string
@@ -261,7 +261,7 @@ export function ScanPopup(
 }
 
 /** Saved scans, each opening its pages. Nothing when there are none. */
-export function IdDocuments({ data, save, documents, withBooking }: Props & { documents: IdDocument[]; withBooking?: boolean }) {
+export function IdDocuments({ data, role, save, documents, withBooking }: Props & { documents: IdDocument[]; withBooking?: boolean }) {
   const [open, setOpen] = useState<IdDocument>()
   if (!documents.length) return null
   return (
@@ -283,18 +283,20 @@ export function IdDocuments({ data, save, documents, withBooking }: Props & { do
           </li>
         ))}
       </ul>
-      {open && <DocumentPopup data={data} save={save} doc={open} onClose={() => setOpen(undefined)} />}
+      {open && <DocumentPopup data={data} role={role} save={save} doc={open} onClose={() => setOpen(undefined)} />}
     </>
   )
 }
 
-function DocumentPopup({ data, save, doc, onClose }: Props & { doc: IdDocument; onClose: () => void }) {
+function DocumentPopup({ data, role, save, doc, onClose }: Props & { doc: IdDocument; onClose: () => void }) {
   const action = useAction(save)
   const [removing, setRemoving] = useState(false)
   const remove = () => {
-    if (!action.run(removeIdDocument(data, doc.id))) return
+    if (!action.run(removeIdDocument(data, doc.id, role))) return
+    // A returning guest's scan can be used for a later stay too, so a picture goes only with its last record.
+    const used = getState().data.idDocuments.flatMap((d) => d.pages.map((p) => p.imageKey))
     // The record is gone either way, so a picture that will not go is not worth stopping for
-    removeImages(doc.pages.map((p) => p.imageKey)).catch(() => {})
+    removeImages(doc.pages.map((p) => p.imageKey).filter((key) => !used.includes(key))).catch(() => {})
     onClose()
   }
   return (
@@ -322,9 +324,13 @@ function DocumentPopup({ data, save, doc, onClose }: Props & { doc: IdDocument; 
             </>
           ) : (
             <>
-              <Button look="danger" className="mr-auto" onClick={() => setRemoving(true)}>
-                Delete scan
-              </Button>
+              {can(role, 'settings') ? (
+                <Button look="danger" className="mr-auto" onClick={() => setRemoving(true)}>
+                  Delete scan
+                </Button>
+              ) : (
+                <span className="mr-auto text-sm text-stone-600">Only the owner can delete a scan.</span>
+              )}
               <Button onClick={onClose}>Close</Button>
             </>
           )}

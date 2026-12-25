@@ -2,11 +2,13 @@ import { type FormEvent, useState } from 'react'
 import { can, parseRupees, resortGstin, saveSettings } from '../rules.ts'
 import type { Data, Paise } from '../types.ts'
 import { Button, Card, ErrorNote, Field, Input, OwnerOnly, Page, Select } from '../ui.tsx'
+import { paperLogo, screenLogo } from '../logos.ts'
+import RecordSettings from './RecordSettings.tsx'
 import RoomSettings from './RoomSettings.tsx'
 import ScannerSettings from './ScannerSettings.tsx'
 import { type ScreenProps, useAction } from './props.ts'
 
-const tabs = ['Room settings', 'Resort, prices and GST', 'ID scanning'] as const
+const tabs = ['Room settings', 'Resort, prices and GST', 'ID scanning', 'Records and backup'] as const
 
 export default function Settings(props: ScreenProps) {
   const [tab, setTab] = useState<(typeof tabs)[number]>(tabs[0])
@@ -38,6 +40,7 @@ export default function Settings(props: ScreenProps) {
         <SettingsForm key={key} {...props} saved={saved} setSaved={setSaved} />
       </div>
       {tab === tabs[2] && <ScannerSettings {...props} />}
+      {tab === tabs[3] && <RecordSettings {...props} />}
     </Page>
   )
 }
@@ -49,6 +52,7 @@ const amount = (text: string) => parseRupees(text) ?? NaN
 
 const toText = ({ settings: s, roomTypes }: Data) => ({
   resortName: s.resortName,
+  resort: { ...s.resort, phone: s.resort.phones[0] ?? '', otherPhone: s.resort.phones.slice(1).join(', ') },
   checkInTime: s.checkInTime ?? '',
   checkOutTime: s.checkOutTime ?? '',
   website: s.website ?? '',
@@ -62,6 +66,7 @@ const toText = ({ settings: s, roomTypes }: Data) => ({
   types: roomTypes.map((t) => ({
     id: t.id,
     name: t.name,
+    beds: t.beds,
     roomOnly: rupees(t.roomOnlyPrice),
     breakfast: rupees(t.withBreakfastPrice),
     maxGuests: String(t.maxGuests),
@@ -69,6 +74,18 @@ const toText = ({ settings: s, roomTypes }: Data) => ({
 })
 
 const kinds = ['Food and drink', 'Other service']
+
+/** Small enough for the browser's storage, with a see-through background kept. */
+async function smallLogo(file: File): Promise<string> {
+  const image = await createImageBitmap(file)
+  const scale = Math.min(1, 500 / Math.max(image.width, image.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(image.width * scale))
+  canvas.height = Math.max(1, Math.round(image.height * scale))
+  canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height)
+  image.close()
+  return canvas.toDataURL('image/png')
+}
 
 type Form = ReturnType<typeof toText>
 type FormProps = ScreenProps & { saved: boolean; setSaved: (saved: boolean) => void }
@@ -81,6 +98,20 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
     setForm({ ...form, ...part })
     setSaved(false)
   }
+  const changeResort = (part: Partial<Form['resort']>) => change({ resort: { ...form.resort, ...part } })
+  const pickLogo = async (which: 'logo' | 'paperLogo', file?: File) => {
+    if (!file) return
+    action.setError('')
+    try {
+      const picture = await smallLogo(file)
+      // Something else may have been typed while the picture was opening
+      setForm((now) => ({ ...now, resort: { ...now.resort, [which]: picture } }))
+      setSaved(false)
+    } catch {
+      action.setError('This picture could not be opened. Choose a PNG or JPG')
+    }
+  }
+  const roomsOf = (id: string) => data.units.filter((u) => u.roomTypeId === id).length
   const changeType = (i: number, part: Partial<Form['types'][number]>) =>
     change({ types: form.types.map((t, n) => (n === i ? { ...t, ...part } : t)) })
   const changeExtra = (i: number, part: Partial<Form['extras'][number]>) =>
@@ -88,9 +119,11 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
+    const { phone, otherPhone, ...resort } = form.resort
     const settings = {
       ...data.settings,
       resortName: form.resortName,
+      resort: { ...resort, phones: [phone, otherPhone] },
       checkInTime: form.checkInTime || undefined,
       checkOutTime: form.checkOutTime || undefined,
       website: form.website,
@@ -102,10 +135,10 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
       extraBedPrice: amount(form.extraBedPrice),
       extras: form.extras.map((x) => ({ name: x.name, price: amount(x.price), gstRate: wholeNumber(x.gstRate), ...(x.food ? { food: true as const } : {}) })),
     }
-    const roomTypes = form.types.map((t, i) => ({
-      ...data.roomTypes[i],
+    const roomTypes = form.types.map((t) => ({
       id: t.id,
       name: t.name,
+      beds: t.beds,
       roomOnlyPrice: amount(t.roomOnly),
       withBreakfastPrice: amount(t.breakfast),
       maxGuests: wholeNumber(t.maxGuests),
@@ -116,9 +149,38 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
   return (
     <form onSubmit={submit} className="space-y-4">
       <Card title="Resort">
-        <Field label="Resort name">
-          <Input value={form.resortName} onChange={(e) => change({ resortName: e.target.value })} />
-        </Field>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Resort name">
+            <Input value={form.resortName} onChange={(e) => change({ resortName: e.target.value })} />
+          </Field>
+          <Field label="Line under the logo, at the bottom of every screen">
+            <Input value={form.resort.tagline} onChange={(e) => changeResort({ tagline: e.target.value })} />
+          </Field>
+          <div className="sm:col-span-2">
+            <Field label="Address, as printed on invoices">
+              <textarea
+                rows={2}
+                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-base text-stone-900"
+                value={form.resort.address}
+                onChange={(e) => changeResort({ address: e.target.value })}
+              />
+            </Field>
+          </div>
+          <Field label="Phone">
+            <Input value={form.resort.phone} onChange={(e) => changeResort({ phone: e.target.value })} />
+          </Field>
+          <Field label="Other phone">
+            <Input value={form.resort.otherPhone} onChange={(e) => changeResort({ otherPhone: e.target.value })} />
+          </Field>
+          <Field label="Email">
+            <Input type="email" value={form.resort.email} onChange={(e) => changeResort({ email: e.target.value })} />
+          </Field>
+          <Field label="Booking and invoice numbers start with">
+            <Input autoCapitalize="characters" maxLength={4} value={form.resort.prefix} onChange={(e) => changeResort({ prefix: e.target.value })} />
+          </Field>
+          <LogoField label="Logo on screens" dark src={screenLogo(form.resort)} own={!!form.resort.logo} pick={(f) => pickLogo('logo', f)} remove={() => changeResort({ logo: undefined })} />
+          <LogoField label="Logo on invoices" src={paperLogo(form.resort)} own={!!form.resort.paperLogo} pick={(f) => pickLogo('paperLogo', f)} remove={() => changeResort({ paperLogo: undefined })} />
+        </div>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Check-in after">
             <Input type="time" value={form.checkInTime} onChange={(e) => change({ checkInTime: e.target.value })} />
@@ -133,15 +195,30 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
             <Input autoCapitalize="characters" value={form.gstin} onChange={(e) => change({ gstin: e.target.value })} />
           </Field>
         </div>
-        <p className="mt-3 text-sm text-stone-600">These four are printed on invoices. A blank time or website is not printed.</p>
+        <p className="mt-3 text-sm text-stone-600">A blank time, website or email is not printed.</p>
       </Card>
 
-      <Card title="Prices per night, before GST">
+      <Card title="Room types and prices per night, before GST">
         <div className="space-y-4">
           {form.types.map((t, i) => (
-            <fieldset key={t.id}>
-              <legend className="mb-1 font-medium text-stone-900">{t.name}</legend>
-              <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3">
+            <fieldset key={t.id || `new-${i}`} className="border-b border-stone-200 pb-4">
+              <legend className="sr-only">{t.name || 'New room type'}</legend>
+              <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-6 sm:*:col-span-2">
+                <Field label="Room type">
+                  <Input value={t.name} onChange={(e) => changeType(i, { name: e.target.value })} />
+                </Field>
+                <Field label="Beds">
+                  <Input value={t.beds} onChange={(e) => changeType(i, { beds: e.target.value })} />
+                </Field>
+                <div className="flex min-h-11 items-center text-sm text-stone-600 max-sm:col-span-2">
+                  {t.id && roomsOf(t.id) ? (
+                    `${roomsOf(t.id)} rooms`
+                  ) : (
+                    <Button look="danger" aria-label={`Remove ${t.name || 'this room type'}`} onClick={() => change({ types: form.types.filter((_, n) => n !== i) })}>
+                      Remove
+                    </Button>
+                  )}
+                </div>
                 <Field label="Room only (₹)">
                   <Input inputMode="decimal" value={t.roomOnly} onChange={(e) => changeType(i, { roomOnly: e.target.value })} />
                 </Field>
@@ -154,6 +231,9 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
               </div>
             </fieldset>
           ))}
+          <Button onClick={() => change({ types: [...form.types, { id: '', name: '', beds: '', roomOnly: '', breakfast: '', maxGuests: '2' }] })}>
+            Add a room type
+          </Button>
           <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3">
             <Field label="Extra bed (₹)">
               <Input inputMode="decimal" value={form.extraBedPrice} onChange={(e) => change({ extraBedPrice: e.target.value })} />
@@ -178,8 +258,8 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
           </Field>
         </div>
         <p className="mt-3 text-sm text-stone-600">
-          A new room GST rate changes every bill, including stays that are already settled. New prices apply only to new
-          bookings.
+          A new room GST rate applies to bills that are still open. Finished stays keep the rate on their invoice. New prices
+          apply only to new bookings.
         </p>
       </Card>
 
@@ -230,5 +310,30 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
         <span role="status">{saved && 'Saved'}</span>
       </div>
     </form>
+  )
+}
+
+type LogoFieldProps = { label: string; src: string; own: boolean; dark?: boolean; pick: (file?: File) => void; remove: () => void }
+
+function LogoField({ label, src, own, dark, pick, remove }: LogoFieldProps) {
+  return (
+    <div className="flex items-center gap-3">
+      <img src={src} alt="" className={`h-20 w-28 shrink-0 rounded-lg border border-stone-200 object-contain p-1 ${dark ? 'bg-primary-dark' : 'bg-white'}`} />
+      <div className="min-w-0">
+        <Field label={label}>
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={(e) => pick(e.target.files?.[0])}
+            className="w-full min-w-0 text-sm file:mr-3 file:min-h-11 file:cursor-pointer file:rounded-lg file:border file:border-solid file:border-stone-300 file:bg-white file:px-4 file:font-medium"
+          />
+        </Field>
+        {own && (
+          <button type="button" className="min-h-11 text-sm font-medium text-primary underline" onClick={remove}>
+            Remove this logo
+          </button>
+        )}
+      </div>
+    </div>
   )
 }

@@ -6,7 +6,7 @@ import { search } from '../data.ts'
 import { formatDate } from '../dates.ts'
 import { EditGuest, GuestFields } from '../GuestForm.tsx'
 import { guestHistory } from '../guests.ts'
-import { shareGuests, type Stay } from '../newBooking.ts'
+import { cleanMobile, isGuestMobile, shareGuests, type Stay } from '../newBooking.ts'
 import { type Filters, noFilters, photoOf, roomBox } from '../roomLook.ts'
 import {
   type Bill,
@@ -15,12 +15,14 @@ import {
   money,
   nightsBetween,
   occupant,
+  roomHolds,
   roomStatuses,
   type RoomStatus,
   roomTypeOf,
   shortDate,
   specsOf,
   statusForStay,
+  takesExtraBed,
 } from '../rules.ts'
 import { DateRange, Occupancy } from '../StayPicker.tsx'
 import type { BookingSource, Data, Guest, MealPlan, PaymentMode, RoomType } from '../types.ts'
@@ -36,7 +38,13 @@ const priceOf = (type: RoomType, meal: MealPlan) => (meal === 'With breakfast' ?
 const mostGuests = 40
 const mostRooms = 20
 
-type StepProps = { data: Data; form: BookingForm; change: (next: Partial<BookingForm>) => void }
+type StepProps = {
+  data: Data
+  form: BookingForm
+  change: (next: Partial<BookingForm>) => void
+  /** The rooms that get an extra bed: those ticked, and those that need one to fit everyone. */
+  beds: string[]
+}
 
 // ---------- 1. Guest ----------
 
@@ -52,7 +60,7 @@ export function GuestStep({ data, form, change, save, guest, matches, largest }:
   const [name, setName] = useState('')
   const [editing, setEditing] = useState(false)
   const digits = form.mobile.replace(/\D/g, '')
-  const complete = digits.length >= 10
+  const complete = digits.length >= 10 || isGuestMobile(cleanMobile(form.mobile))
   const pick = (g: Guest) => {
     change({ mobile: g.mobile, guestId: g.id, isNew: false })
     setName('')
@@ -262,7 +270,7 @@ export function DetailsStep({ data, form, change, badDates }: StepProps & { badD
   )
 }
 
-const RoomsWanted = ({ form, change }: Omit<StepProps, 'data'>) => (
+const RoomsWanted = ({ form, change }: Pick<StepProps, 'form' | 'change'>) => (
   <Field label="Number of rooms">
     <Select options={upTo(1, mostRooms)} value={form.rooms} onChange={(e) => change({ rooms: Number(e.target.value) })} />
   </Field>
@@ -273,7 +281,7 @@ const RoomsWanted = ({ form, change }: Omit<StepProps, 'data'>) => (
 const canTake: RoomStatus[] = ['Available', 'Dirty', 'Cleaning']
 
 export function RoomStep(props: StepProps & { filters: Filters; setFilters: (next: Filters) => void }) {
-  const { data, form, change, filters, setFilters } = props
+  const { data, form, change, beds, filters, setFilters } = props
   const { checkIn, checkOut, unitIds } = form
   const statuses = new Map(data.units.map((u) => [u.id, statusForStay(data, u.id, checkIn, checkOut)]))
   const usedSpecs = data.roomSpecs.filter((s) => data.units.some((u) => u.specIds.includes(s.id)))
@@ -360,6 +368,12 @@ export function RoomStep(props: StepProps & { filters: Filters; setFilters: (nex
               })}
             </div>
           )}
+          {beds.some((id) => !form.extraBeds.includes(id)) && (
+            <p role="status" className="rounded-lg bg-primary-50 px-3 py-2 text-sm text-primary-dark">
+              An extra bed is added in {beds.filter((id) => !form.extraBeds.includes(id)).join(', ')} so that everyone fits, for{' '}
+              {money(data.settings.extraBedPrice)} a night each.
+            </p>
+          )}
           {hidden.length > 0 && (
             <p className="rounded-lg bg-primary-50 px-3 py-2 text-sm text-primary-dark">
               {hidden.join(', ')} {hidden.length === 1 ? 'is' : 'are'} chosen, but your filters are hiding {hidden.length === 1 ? 'it' : 'them'}.
@@ -378,7 +392,7 @@ export function RoomStep(props: StepProps & { filters: Filters; setFilters: (nex
         const units = shown.filter((u) => u.roomTypeId === type.id)
         if (!units.length) return null
         const photo = photoOf(type.id)
-        const tooSmall = form.rooms === 1 && people > type.maxGuests
+        const small = (id: string) => form.rooms === 1 && people > roomHolds(data, id, takesExtraBed(data, id))
         return (
           <section key={type.id} aria-labelledby={`type-${type.id}`} className="rounded-xl border border-stone-200 bg-white p-4 shadow-box">
             <div className="mb-3 flex items-center gap-3">
@@ -401,7 +415,7 @@ export function RoomStep(props: StepProps & { filters: Filters; setFilters: (nex
                 </p>
               </div>
             </div>
-            {tooSmall && (
+            {units.every((u) => small(u.id)) && (
               <p className="mb-3 text-sm text-stone-700">
                 Too small for {people} guests in one room. Ask for more rooms to use these.
               </p>
@@ -424,7 +438,7 @@ export function RoomStep(props: StepProps & { filters: Filters; setFilters: (nex
                           className="size-4 accent-primary outline-none"
                           checked={chosen}
                           // A chosen room can always be given back, even if new dates made it unavailable
-                          disabled={!chosen && (!!clash || tooSmall)}
+                          disabled={!chosen && (!!clash || small(u.id))}
                           onChange={() => toggle(u.id)}
                         />
                         <span className="mr-auto font-bold text-stone-900">{u.id}</span>
@@ -453,7 +467,7 @@ export function RoomStep(props: StepProps & { filters: Filters; setFilters: (nex
 
 // ---------- 4. Services ----------
 
-export function ServicesStep({ data, form, change }: StepProps) {
+export function ServicesStep({ data, form, change, beds }: StepProps) {
   const { extras, extraBedPrice, discountLimit } = data.settings
   const groups = [
     { title: 'Food and drink', list: extras.filter((e) => e.food) },
@@ -483,12 +497,17 @@ export function ServicesStep({ data, form, change }: StepProps) {
               <input
                 type="checkbox"
                 className="size-5 accent-primary"
-                checked={form.extraBeds.includes(id)}
+                checked={beds.includes(id)}
+                // One that everyone needs to fit cannot be taken away here
+                disabled={!takesExtraBed(data, id) || (beds.includes(id) && !form.extraBeds.includes(id))}
                 onChange={(e) =>
                   change({ extraBeds: e.target.checked ? [...form.extraBeds, id] : form.extraBeds.filter((x) => x !== id) })
                 }
               />
               Room {id}
+              {!takesExtraBed(data, id)
+                ? ', does not fit'
+                : beds.includes(id) && !form.extraBeds.includes(id) && ', needed for this many guests'}
             </label>
           ))}
         </div>
@@ -520,7 +539,7 @@ export function ServicesStep({ data, form, change }: StepProps) {
 type SummaryProps = StepProps & { guest?: Guest; stay: Stay; bills: Bill[]; edit: (step: number) => void }
 
 export function SummaryStep({ data, form, change, guest, stay, bills, edit }: SummaryProps) {
-  const rooms = shareGuests(data, stay.unitIds, stay.adults, stay.children) ?? []
+  const rooms = shareGuests(data, stay.unitIds, stay.adults, stay.children, stay.extraBeds) ?? []
   const who = guest ?? form
   const services = stay.extras.filter((e) => e.quantity > 0)
   const nights = nightsBetween(stay.checkIn, stay.checkOut)

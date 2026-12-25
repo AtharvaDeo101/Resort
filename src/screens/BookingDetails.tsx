@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   billFor,
   can,
-  cancelBooking,
+  cancelRooms,
   changeStay,
+  editBooking,
   findClash,
   groupOf,
   money,
@@ -12,8 +13,12 @@ import {
   type Result,
   shortDate,
   specsOf,
+  takesExtraBed,
 } from '../rules.ts'
-import type { Booking, PaymentMode, ScreenProps } from '../types.ts'
+import type { Booking, BookingSource, MealPlan, PaymentMode, ScreenProps } from '../types.ts'
+
+const sources: BookingSource[] = ['Walk-in', 'Phone', 'Travel site', 'Agent']
+const meals: MealPlan[] = ['Room only', 'With breakfast']
 
 /** The pop-up for one booking: its details, moving or changing the stay, and cancelling. */
 export default function BookingDetails({
@@ -39,12 +44,30 @@ export default function BookingDetails({
   const [refund, setRefund] = useState('')
   const [mode, setMode] = useState<PaymentMode>('UPI')
   const [problem, setProblem] = useState('')
+  const [together, setTogether] = useState(true)
+  const start = {
+    adults: String(b.adults),
+    children: String(b.children),
+    mealPlan: b.mealPlan,
+    discount: String(b.discountPerNight / 100),
+    extraBed: b.extraBedPerNight > 0,
+    source: b.source,
+    requests: b.requests ?? '',
+  }
+  const [edit, setEdit] = useState(start)
+  const change = (part: Partial<typeof start>) => setEdit({ ...edit, ...part })
+  const edited = JSON.stringify(edit) !== JSON.stringify(start)
 
   const guest = data.guests.find((g) => g.id === b.guestId)
   const typeOf = (unitId: string) =>
     data.roomTypes.find((t) => t.id === data.units.find((u) => u.id === unitId)?.roomTypeId)
   const bill = billFor(data, b)
-  const held = bill.received - bill.refunded
+  const paidOn = (x: Booking) => billFor(data, x).received - billFor(data, x).refunded
+  const paid = bill.received - bill.refunded
+  // Rooms booked together can be cancelled together. A no-show is only for rooms due by now.
+  const endable = groupOf(data, b).filter((x) => x.status === 'Confirmed' && (ending !== 'No-show' || x.checkIn <= data.settings.demoDate))
+  const endingRooms = together && endable.length > 1 ? endable : [b]
+  const held = endingRooms.reduce((n, x) => n + paidOn(x), 0)
   const today = data.settings.demoDate
   const nights = nightsBetween(b.checkIn, b.checkOut)
   const changed = next.unitId !== b.unitId || next.checkIn !== b.checkIn || next.checkOut !== b.checkOut
@@ -66,7 +89,23 @@ export default function BookingDetails({
     if (amount === null) return setProblem('Enter the refund in rupees, or 0 for none')
     const refundNote = amount > 0 ? ` Refund of ${money(amount)} ${can(role, 'approve refunds') ? 'approved' : 'sent to the owner for approval'}.` : ''
     setProblem(
-      save(cancelBooking(data, b.id, ending, { amount, mode, reference: '' }, role), `${b.id} marked ${ending.toLowerCase()}.${refundNote}`),
+      save(
+        cancelRooms(data, endingRooms.map((x) => x.id), ending, { amount, mode, reference: '' }, role),
+        `${endingRooms.map((x) => x.id).join(', ')} marked ${ending.toLowerCase()}.${refundNote}`,
+      ),
+    )
+  }
+  const submitEdit = (e: FormEvent) => {
+    e.preventDefault()
+    const whole = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text) : NaN)
+    const discount = edit.discount.trim() === '' ? 0 : parseRupees(edit.discount)
+    if (discount === null) return setProblem('Enter the discount in rupees')
+    const { mealPlan, extraBed, source, requests } = edit
+    setProblem(
+      save(
+        editBooking(data, b.id, { adults: whole(edit.adults), children: whole(edit.children), mealPlan, discountPerNight: discount, extraBed, source, requests }),
+        `${b.id} saved.`,
+      ),
     )
   }
 
@@ -99,7 +138,9 @@ export default function BookingDetails({
           ['Stay', `${shortDate(b.checkIn)} to ${shortDate(b.checkOut)}, ${nights} night${nights === 1 ? '' : 's'}`],
           ['Guests', `${b.adults} adult${b.adults === 1 ? '' : 's'}${b.children ? `, ${b.children} child${b.children === 1 ? '' : 'ren'}` : ''}`],
           ['Plan', `${b.mealPlan}, ${money(b.pricePerNight)} a night before GST`],
-          ['Paid', money(held)],
+          ...(b.discountPerNight ? [['Discount', `${money(b.discountPerNight)} a night`]] : []),
+          ...(b.extraBedPerNight ? [['Extra bed', `${money(b.extraBedPerNight)} a night`]] : []),
+          ['Paid', money(paid)],
           [bill.balance < 0 ? 'To return' : 'Balance', money(Math.abs(bill.balance))],
           ['Source', b.source],
           ...(b.requests ? [['Requests', b.requests]] : []),
@@ -171,6 +212,69 @@ export default function BookingDetails({
         </form>
       )}
 
+      {(b.status === 'Confirmed' || b.status === 'Checked-in') && !ending && (
+        <details className="mt-4 border-t border-stone-200 pt-2">
+          <summary className="min-h-11 cursor-pointer content-center font-medium">Change guests, meals, discount or requests</summary>
+          <form onSubmit={submitEdit} noValidate className="grid grid-cols-2 gap-3 pt-2 pb-1">
+            <label className="grid min-w-0 gap-1 text-sm">
+              Adults
+              <input
+                inputMode="numeric"
+                className="field w-full min-w-0 disabled:bg-stone-100"
+                disabled={b.status === 'Checked-in'}
+                value={edit.adults}
+                onChange={(e) => change({ adults: e.target.value })}
+              />
+            </label>
+            <label className="grid min-w-0 gap-1 text-sm">
+              Children
+              <input inputMode="numeric" className="field w-full min-w-0" value={edit.children} onChange={(e) => change({ children: e.target.value })} />
+            </label>
+            <label className="grid min-w-0 gap-1 text-sm">
+              Meals
+              <select className="field w-full min-w-0" value={edit.mealPlan} onChange={(e) => change({ mealPlan: e.target.value as MealPlan })}>
+                {meals.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+            <label className="grid min-w-0 gap-1 text-sm">
+              Discount a night (₹)
+              <input inputMode="decimal" className="field w-full min-w-0" value={edit.discount} onChange={(e) => change({ discount: e.target.value })} />
+            </label>
+            <label className="grid min-w-0 gap-1 text-sm">
+              Booking type
+              <select className="field w-full min-w-0" value={edit.source} onChange={(e) => change({ source: e.target.value as BookingSource })}>
+                {sources.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex min-h-11 items-center gap-2 self-end text-sm">
+              <input
+                type="checkbox"
+                className="size-5 accent-primary"
+                disabled={!edit.extraBed && !takesExtraBed(data, b.unitId)}
+                checked={edit.extraBed}
+                onChange={(e) => change({ extraBed: e.target.checked })}
+              />
+              Extra bed{!takesExtraBed(data, b.unitId) && !edit.extraBed && ', does not fit here'}
+            </label>
+            <label className="col-span-2 grid gap-1 text-sm">
+              Special requests
+              <textarea rows={2} className="field w-full py-2" value={edit.requests} onChange={(e) => change({ requests: e.target.value })} />
+            </label>
+            <p className="col-span-2 text-sm text-stone-600">
+              A new price covers every night of the stay.
+              {b.status === 'Checked-in' && ' Adults cannot change after check-in, because their IDs are recorded.'}
+            </p>
+            <button className="btn btn-primary col-span-2" disabled={!edited}>
+              Save booking details
+            </button>
+          </form>
+        </details>
+      )}
+
       {b.status === 'Confirmed' && !ending && (
         <div className="mt-3 flex gap-3">
           <button className="btn flex-1" onClick={() => (setProblem(''), setEnding('Cancelled'))}>
@@ -187,6 +291,12 @@ export default function BookingDetails({
       {ending && (
         <form onSubmit={submitEnd} className="grid gap-3 border-t border-stone-200 pt-4">
           <h3 className="font-semibold">{ending === 'Cancelled' ? 'Cancel this booking?' : 'Mark as no-show?'}</h3>
+          {endable.length > 1 && (
+            <label className="flex min-h-11 items-center gap-2">
+              <input type="checkbox" className="size-5 accent-primary" checked={together} onChange={(e) => setTogether(e.target.checked)} />
+              All {endable.length} rooms booked together: {endable.map((x) => x.unitId).join(', ')}
+            </label>
+          )}
           {held > 0 && (
             <>
               <div className="grid grid-cols-2 gap-3">

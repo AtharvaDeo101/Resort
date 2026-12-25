@@ -5,46 +5,45 @@ import '@fontsource-variable/montserrat/wght.css'
 import { type ReactNode, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import magnumOpus from './assets/magnum-opus-logo.png'
-import logo from './assets/sagar-logo-dark.png'
 import { formatDate } from './dates.ts'
 import { loadInvoiceFont } from './invoiceFont.ts'
+import { paperLogo } from './logos.ts'
+import { fullMobile } from './newBooking.ts'
 import {
   amountInWords,
   type Bill,
+  billFor,
   clockTime,
   groupOf,
-  invoiceTitle,
   nightsBetween,
+  numbersOf,
+  pageFooter,
+  printTitle,
   resortGstin,
   roomTypeOf,
   shortDate,
 } from './rules.ts'
 import type { Booking, Data, Paise, Percent } from './types.ts'
 
-// The same details as the footer in App.tsx. The website and GST number come from Settings.
-const contact = {
-  address: ['Plot No. C-3, MIDC Industrial Area, Chikalthana,', 'Chhatrapati Sambhajinagar, Maharashtra 431210'],
-  phones: '+91 93593 61415, 0240-2472372 / 73',
-  email: 'ajmerahotels@gmail.com',
-}
-
 const plain = (amount: Paise) =>
   (amount / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const rupees = (amount: Paise) => `${amount < 0 ? '-' : ''}₹${plain(Math.abs(amount))}`
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-type InvoiceProps = { data: Data; booking: Booking; bill: Bill }
+/** More than one booking when rooms booked together are printed on one paper. */
+type InvoiceProps = { data: Data; bookings: Booking[] }
+
 
 /** Sits outside the app, so printing shows only the invoice whatever screen is around it. */
 export default function PrintedInvoice(props: InvoiceProps) {
-  const { data, booking } = props
+  const { data, bookings } = props
   // Nothing on screen uses the font, so without this the first print could fall back to another one.
   useEffect(() => void loadInvoiceFont(), [])
   // The browser draws the footer in the page margin, so it is on every page of a long invoice.
-  const footer = JSON.stringify(`${data.settings.resortName}  |  ${invoiceTitle(booking)} ${booking.id}`)
+  const footer = JSON.stringify(pageFooter(data, bookings))
   const small = "font: 500 7pt 'Montserrat Variable', Montserrat, sans-serif; color: #6b7672"
   return createPortal(
-    <div className="hidden print:block">
+    <div id="printed-invoice" className="hidden print:block">
       <style>{`
         @page {
           size: A4;
@@ -60,23 +59,35 @@ export default function PrintedInvoice(props: InvoiceProps) {
   )
 }
 
-function Invoice({ data, booking: b, bill }: InvoiceProps) {
+function Invoice({ data, bookings }: InvoiceProps) {
+  const [b] = bookings
+  const rooms = bookings.map((booking) => ({ booking, bill: billFor(data, booking) }))
+  const bills = rooms.map((r) => r.bill)
+  const add = (pick: (bill: Bill) => Paise) => bills.reduce((n, bill) => n + pick(bill), 0)
   const guest = data.guests.find((g) => g.id === b.guestId)
-  const type = roomTypeOf(data, b.unitId)
-  const { resortName, website, checkInTime, checkOutTime } = data.settings
-  const stayed = bill.nights > 0
-  const confirmed = b.status === 'Confirmed'
-  const group = groupOf(data, b)
+  const { resortName, resort, website, checkInTime, checkOutTime } = data.settings
+  const title = printTitle(bookings)
+  const invoiceNo = title === 'Tax invoice' ? b.closed?.invoiceNo : undefined
+  const confirmed = bookings.every((x) => x.status === 'Confirmed')
+  const others = groupOf(data, b).filter((x) => !bookings.includes(x))
+  const checkIn = bookings.reduce((first, x) => (x.checkIn < first ? x.checkIn : first), b.checkIn)
+  const checkOut = bookings.reduce((last, x) => (x.checkOut > last ? x.checkOut : last), b.checkOut)
+  const adults = bookings.reduce((n, x) => n + x.adults, 0)
+  const children = bookings.reduce((n, x) => n + x.children, 0)
 
-  const services = bill.extras.reduce((n, e) => n + e.amount, 0)
-  const taxableRoom = bill.room - bill.discount + bill.extraBed
-  const subtotal = bill.room + bill.extraBed + services
-  const gst = gstByRate(bill, taxableRoom)
+  const services = add((bill) => bill.extras.reduce((n, e) => n + e.amount, 0))
+  const discount = add((bill) => bill.discount)
+  const subtotal = add((bill) => bill.room + bill.extraBed) + services
+  const rounding = add((bill) => bill.rounding)
+  const balance = add((bill) => bill.balance)
+  const total = add((bill) => bill.total)
+  const refunded = add((bill) => bill.refunded)
+  const gst = gstByRate(bills)
   // One rate can be named beside CGST and SGST. With more, the GST table lists them.
   const half = gst.length === 1 ? ` at ${gst[0].rate / 2}%` : ''
 
   const payments = data.payments
-    .filter((p) => p.bookingId === b.id && (p.kind === 'Received' || p.approval === 'Approved'))
+    .filter((p) => bookings.some((x) => x.id === p.bookingId) && (p.kind === 'Received' || p.approval === 'Approved'))
     .toSorted((x, y) => x.date.localeCompare(y.date))
 
   return (
@@ -84,25 +95,31 @@ function Invoice({ data, booking: b, bill }: InvoiceProps) {
     <article className="flex min-h-[268mm] flex-col px-[16mm] font-[Montserrat_Variable,Montserrat,sans-serif] text-[10.5px] leading-[1.55] font-medium text-[#26302d] [print-color-adjust:exact]">
       <header className="flex items-start gap-7 border-b-2 border-primary-dark pb-5">
         {/* The same logo as on screen, in dark green for white paper */}
-        <img src={logo} alt="" className="h-31 w-auto shrink-0" />
+        <img src={paperLogo(resort)} alt="" className="h-31 w-auto max-w-[52mm] shrink-0 object-contain" />
         <div className="flex-1 pt-1">
           <p className="text-[19px] leading-none font-bold text-primary-dark">{resortName}</p>
           <address className="mt-2.5 text-[9.5px] leading-[1.65] not-italic">
-            {contact.address.map((line) => (
+            {resort.address.split('\n').map((line) => (
               <p key={line}>{line}</p>
             ))}
-            <p>{contact.phones}</p>
-            <p>{[contact.email, website].filter(Boolean).join('  |  ')}</p>
+            <p>{resort.phones.join(', ')}</p>
+            <p>{[resort.email, website].filter(Boolean).join('  |  ')}</p>
             <p className="mt-1 font-semibold">GST No. {resortGstin(data.settings)}</p>
           </address>
         </div>
         <div className="shrink-0 pt-1 text-right">
-          <h1 className="max-w-44 text-[19px] leading-none font-semibold text-primary-dark">{invoiceTitle(b)}</h1>
+          <h1 className="max-w-44 text-[19px] leading-none font-semibold text-primary-dark">{title}</h1>
           <dl className="mt-3 text-[10px]">
+            {invoiceNo && (
+              <>
+                <dt className="text-[#6b7672]">Invoice no.</dt>
+                <dd className="mb-1.5 font-semibold">{invoiceNo}</dd>
+              </>
+            )}
             <dt className="text-[#6b7672]">{confirmed ? 'Reservation' : 'Booking'} no.</dt>
-            <dd className="font-semibold">{b.id}</dd>
+            <dd className="font-semibold">{numbersOf(bookings)}</dd>
             <dt className="mt-1.5 text-[#6b7672]">Date</dt>
-            <dd className="font-semibold">{formatDate(data.settings.demoDate)}</dd>
+            <dd className="font-semibold">{formatDate((title !== 'Combined bill' && b.closed?.date) || data.settings.demoDate)}</dd>
           </dl>
         </div>
       </header>
@@ -111,8 +128,8 @@ function Invoice({ data, booking: b, bill }: InvoiceProps) {
         <section>
           <Heading>{confirmed ? 'Reserved for' : 'Billed to'}</Heading>
           <p className="text-[13px] font-semibold">{guest?.name}</p>
-          <p className="wrap-anywhere">{guest?.address ?? 'Address not given'}</p>
-          <p>{guest && `+91 ${guest.mobile}`}</p>
+          {guest?.address && <p className="wrap-anywhere">{guest.address}</p>}
+          <p>{guest && fullMobile(guest.mobile)}</p>
           {guest?.email && <p className="wrap-anywhere">{guest.email}</p>}
           {guest?.gstin && <p>GSTIN {guest.gstin}</p>}
         </section>
@@ -120,12 +137,12 @@ function Invoice({ data, booking: b, bill }: InvoiceProps) {
           <Heading>Stay</Heading>
           <dl className="grid grid-cols-[22mm_1fr]">
             {[
-              ['Room', `${b.unitId}, ${type.name}`],
-              ['Check-in', `${formatDate(b.checkIn)}${checkInTime ? `, after ${clockTime(checkInTime)}` : ''}`],
-              ['Check-out', `${formatDate(b.checkOut)}${checkOutTime ? `, before ${clockTime(checkOutTime)}` : ''}`],
-              ['Duration', count(nightsBetween(b.checkIn, b.checkOut), 'night')],
-              ['Guests', `${count(b.adults, 'adult')}${b.children ? `, ${count(b.children, 'child', 'children')}` : ''}`],
-              ...(group.length > 1 ? [['Booked with', group.filter((x) => x !== b).map((x) => `${x.unitId} (${x.id})`).join(', ')]] : []),
+              rooms.length === 1 ? ['Room', `${b.unitId}, ${roomTypeOf(data, b.unitId).name}`] : ['Rooms', bookings.map((x) => x.unitId).join(', ')],
+              ['Check-in', `${formatDate(checkIn)}${checkInTime ? `, after ${clockTime(checkInTime)}` : ''}`],
+              ['Check-out', `${formatDate(checkOut)}${checkOutTime ? `, before ${clockTime(checkOutTime)}` : ''}`],
+              ['Duration', count(nightsBetween(checkIn, checkOut), 'night')],
+              ['Guests', `${count(adults, 'adult')}${children ? `, ${count(children, 'child', 'children')}` : ''}`],
+              ...(others.length ? [['Booked with', others.map((x) => `${x.unitId} (${x.id})`).join(', ')]] : []),
             ].map(([name, value]) => (
               <div key={name} className="contents">
                 <dt className="text-[#6b7672]">{name}</dt>
@@ -148,27 +165,20 @@ function Invoice({ data, booking: b, bill }: InvoiceProps) {
           </tr>
         </thead>
         <tbody>
-          {stayed && (
-            <>
-              <GroupRow>Room charges</GroupRow>
-              <Item
-                name={`${type.name}, ${b.mealPlan.toLowerCase()}`}
-                date={`${shortDate(b.checkIn)} to ${shortDate(b.checkOut)}`}
-                nights={bill.nights}
-                rate={b.pricePerNight}
-                gst={bill.roomGstRate}
-                amount={bill.room}
-              />
-              {bill.extraBed > 0 && (
-                <Item name="Extra bed" date="" nights={bill.nights} rate={b.extraBedPerNight} gst={bill.roomGstRate} amount={bill.extraBed} />
-              )}
-            </>
-          )}
-          {bill.extras.length > 0 && <GroupRow>{stayed ? 'Additional services' : 'Charges'}</GroupRow>}
-          {bill.extras.map((e) => (
-            <Item key={e.id} name={e.description} date={shortDate(e.date)} gst={e.gstRate} amount={e.amount} />
+          {rooms.map((r) => (
+            <RoomLines
+              key={r.booking.id}
+              data={data}
+              {...r}
+              heading={
+                rooms.length === 1
+                  ? undefined
+                  : [`Room ${r.booking.unitId}`, r.booking.id, title === 'Combined bill' && r.booking.closed?.invoiceNo && `invoice ${r.booking.closed.invoiceNo}`]
+                      .filter(Boolean)
+                      .join(', ')
+              }
+            />
           ))}
-          {!stayed && bill.extras.length === 0 && <GroupRow>No charges</GroupRow>}
         </tbody>
       </table>
 
@@ -176,24 +186,24 @@ function Invoice({ data, booking: b, bill }: InvoiceProps) {
         <div className="space-y-4">
           <section>
             <Heading>Amount in words</Heading>
-            <p>{amountInWords(bill.total)}</p>
+            <p>{amountInWords(total)}</p>
           </section>
           {gst.length > 0 && <GstTable rows={gst} />}
         </div>
         <dl>
           <Sum label="Subtotal" amount={subtotal} />
-          {bill.discount > 0 && <Sum label="Discount" amount={-bill.discount} />}
-          {bill.discount > 0 && <Sum label="Taxable amount" amount={taxableRoom + services} />}
-          <Sum label={`CGST${half}`} amount={bill.cgst} />
-          <Sum label={`SGST${half}`} amount={bill.sgst} />
-          {bill.rounding !== 0 && <Sum label="Rounding" amount={bill.rounding} />}
+          {discount > 0 && <Sum label="Discount" amount={-discount} />}
+          {discount > 0 && <Sum label="Taxable amount" amount={subtotal - discount} />}
+          <Sum label={`CGST${half}`} amount={add((bill) => bill.cgst)} />
+          <Sum label={`SGST${half}`} amount={add((bill) => bill.sgst)} />
+          {rounding !== 0 && <Sum label="Rounding" amount={rounding} />}
           <div className="my-2 flex items-baseline justify-between gap-3 border-y-2 border-primary-dark py-2 text-primary-dark">
             <dt className="text-[12px] font-bold">Grand total</dt>
-            <dd className="text-[16px] leading-none font-bold tabular-nums">{rupees(bill.total)}</dd>
+            <dd className="text-[16px] leading-none font-bold tabular-nums">{rupees(total)}</dd>
           </div>
-          <Sum label="Received" amount={bill.received} />
-          {bill.refunded > 0 && <Sum label="Returned to guest" amount={-bill.refunded} />}
-          <Sum label={bill.balance < 0 ? 'To return to guest' : 'Balance due'} amount={Math.abs(bill.balance)} strong />
+          <Sum label="Received" amount={add((bill) => bill.received)} />
+          {refunded > 0 && <Sum label="Returned to guest" amount={-refunded} />}
+          <Sum label={balance < 0 ? 'To return to guest' : 'Balance due'} amount={Math.abs(balance)} strong />
         </dl>
       </div>
 
@@ -208,7 +218,7 @@ function Invoice({ data, booking: b, bill }: InvoiceProps) {
                 <tr key={p.id} className="break-inside-avoid border-t border-[#d9dfdc]">
                   <td className="w-[26mm] py-1.5">{shortDate(p.date)}</td>
                   <td className="py-1.5">
-                    {p.kind === 'Refunded' ? 'Refund to guest' : p.date < b.checkIn ? 'Advance' : 'Payment'} by {p.mode === 'Bank' ? 'bank transfer' : p.mode === 'UPI' ? 'UPI' : p.mode.toLowerCase()}
+                    {p.kind === 'Refunded' ? 'Refund to guest' : p.date < checkIn ? 'Advance' : 'Payment'} by {p.mode === 'Bank' ? 'bank transfer' : p.mode === 'UPI' ? 'UPI' : p.mode.toLowerCase()}
                   </td>
                   <td className="max-w-50 py-1.5 wrap-anywhere text-[#6b7672]">{p.reference && `Ref. ${p.reference}`}</td>
                   <td className="py-1.5 text-right font-semibold">{rupees(p.kind === 'Refunded' ? -p.amount : p.amount)}</td>
@@ -242,14 +252,40 @@ function Invoice({ data, booking: b, bill }: InvoiceProps) {
   )
 }
 
-/** Taxable amount and GST for each rate on the bill, lowest rate first. */
-function gstByRate(bill: Bill, taxableRoom: Paise) {
-  const lines: { rate: Percent; taxable: Paise; gst: Paise }[] = bill.extras.map((e) => ({
-    rate: e.gstRate,
-    taxable: e.amount,
-    gst: e.gst,
-  }))
-  if (bill.nights > 0) lines.push({ rate: bill.roomGstRate, taxable: taxableRoom, gst: bill.roomGst })
+/** One room's part of the table. Its number is shown only when there is more than one. */
+function RoomLines({ data, booking: b, bill, heading }: { data: Data; booking: Booking; bill: Bill; heading?: string }) {
+  const stayed = bill.nights > 0
+  return (
+    <>
+      {(stayed || heading) && <GroupRow>{heading ?? 'Room charges'}</GroupRow>}
+      {stayed && (
+        <Item
+          name={`${roomTypeOf(data, b.unitId).name}, ${b.mealPlan.toLowerCase()}`}
+          date={`${shortDate(b.checkIn)} to ${shortDate(b.checkOut)}`}
+          nights={bill.nights}
+          rate={b.pricePerNight}
+          gst={bill.roomGstRate}
+          amount={bill.room}
+        />
+      )}
+      {bill.extraBed > 0 && (
+        <Item name="Extra bed" date="" nights={bill.nights} rate={b.extraBedPerNight} gst={bill.roomGstRate} amount={bill.extraBed} />
+      )}
+      {bill.extras.length > 0 && !heading && <GroupRow>{stayed ? 'Additional services' : 'Charges'}</GroupRow>}
+      {bill.extras.map((e) => (
+        <Item key={e.id} name={e.description} date={shortDate(e.date)} gst={e.gstRate} amount={e.amount} />
+      ))}
+      {!stayed && bill.extras.length === 0 && <GroupRow>No charges</GroupRow>}
+    </>
+  )
+}
+
+/** Taxable amount and GST for each rate on the bills, lowest rate first. */
+function gstByRate(bills: Bill[]) {
+  const lines: { rate: Percent; taxable: Paise; gst: Paise }[] = bills.flatMap((bill) => [
+    ...bill.extras.map((e) => ({ rate: e.gstRate, taxable: e.amount, gst: e.gst })),
+    ...(bill.nights > 0 ? [{ rate: bill.roomGstRate, taxable: bill.room - bill.discount + bill.extraBed, gst: bill.roomGst }] : []),
+  ])
   return [...new Set(lines.map((l) => l.rate))]
     .toSorted((a, b) => a - b)
     .map((rate) => {
@@ -288,7 +324,7 @@ function Item({ name, date, nights, rate, gst, amount }: ItemProps) {
       <td className="py-1.5 pl-3 whitespace-nowrap">{date}</td>
       <td className={cell}>{nights}</td>
       <td className={cell}>{rate !== undefined && plain(rate)}</td>
-      <td className={cell}>{gst}%</td>
+      <td className={cell}>{`${gst}%`}</td>
       <td className={`${cell} font-semibold`}>{plain(amount)}</td>
     </tr>
   )
@@ -321,7 +357,7 @@ function GstTable({ rows }: { rows: ReturnType<typeof gstByRate> }) {
         <tbody>
           {rows.map((r) => (
             <tr key={r.rate} className="border-t border-[#d9dfdc]">
-              <td className={cell}>{r.rate}%</td>
+              <td className={cell}>{`${r.rate}%`}</td>
               {[r.taxable, r.gst / 2, r.gst / 2].map((amount, i) => (
                 <td key={i} className={cell}>
                   {plain(amount)}

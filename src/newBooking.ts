@@ -8,6 +8,9 @@ import {
   discountRefusal,
   findClash,
   type GuestDetails,
+  noExtraBed,
+  roomHolds,
+  takesExtraBed,
   type NewPayment,
   type Result,
   roomTypeOf,
@@ -38,12 +41,23 @@ export type NewBooking = {
 
 const refuse = (reason: string): Result => ({ ok: false, reason })
 
-/** '+91 55500 00101' and '05550000101' become '5550000101'. */
+/** '+91 55500 00101' and '05550000101' become '5550000101'. '+44 7700 900123' becomes '+447700900123'. */
 export function cleanMobile(text: string): string {
   const digits = text.replace(/\D/g, '')
+  if (/^\s*(\+|00)/.test(text)) {
+    const full = text.trim().startsWith('+') ? digits : digits.slice(2)
+    return full.startsWith('91') ? full.slice(2) : `+${full}`
+  }
   if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2)
   return digits.length === 11 && digits.startsWith('0') ? digits.slice(1) : digits
 }
+
+/** 10 digits for India, or a country code and 7 to 15 digits in all. */
+export const isGuestMobile = (mobile: string) => /^(\d{10}|\+[1-9]\d{6,14})$/.test(mobile)
+export const badMobile = 'Enter a 10-digit mobile number, or + and the country code for another country'
+
+/** As it is dialled from anywhere. */
+export const fullMobile = (mobile: string) => (mobile.startsWith('+') ? mobile : `+91 ${mobile}`)
 
 /** Usually one guest, or none. More when a family or an office shares the number. */
 export const guestsByMobile = (data: Data, mobile: string): Guest[] =>
@@ -59,7 +73,8 @@ function knownGuest(data: Data, n: NewBooking, mobile: string): Guest | undefine
 }
 
 export function nextBookingId(data: Data): string {
-  return `SR-${Math.max(1000, ...data.bookings.map((b) => Number(b.id.slice(3)) || 0)) + 1}`
+  const numbers = data.bookings.map((b) => Number(b.id.split('-').at(-1)) || 0)
+  return `${data.settings.resort.prefix}-${Math.max(1000, ...numbers) + 1}`
 }
 
 export function datesRefusal(data: Data, checkIn: ISODate, checkOut: ISODate): string | null {
@@ -71,8 +86,9 @@ export function datesRefusal(data: Data, checkIn: ISODate, checkOut: ISODate): s
 /** Why the chosen unit cannot take this stay, or null if it can. */
 export function unitRefusal(data: Data, n: NewBooking): string | null {
   if (!data.units.some((u) => u.id === n.unitId)) return 'Choose a unit'
-  const { maxGuests } = roomTypeOf(data, n.unitId)
-  if (n.adults + n.children > maxGuests) return `${n.unitId} holds ${maxGuests} guests at most`
+  if (n.extraBed && !takesExtraBed(data, n.unitId)) return noExtraBed(n.unitId)
+  const most = roomHolds(data, n.unitId, n.extraBed)
+  if (n.adults + n.children > most) return `${n.unitId} holds ${most} guests at most`
   const clash = findClash(data, n.unitId, n.checkIn, n.checkOut)
   return clash && clashReason(data, clash)
 }
@@ -109,7 +125,7 @@ export function previewBill(data: Data, n: NewBooking): Bill {
 /** Saves the guest (once per mobile), booking, extras and advance together, or refuses all of it. */
 export function createBooking(data: Data, n: NewBooking): Result {
   const mobile = cleanMobile(n.mobile)
-  if (!/^\d{10}$/.test(mobile)) return refuse('Enter a 10-digit mobile number')
+  if (!isGuestMobile(mobile)) return refuse(badMobile)
   const known = knownGuest(data, n, mobile)
   if (!known && !n.name.trim()) return refuse('Enter the guest’s name')
   const checked = checkGuestDetails(n.details ?? { address: '', email: '', gstin: '' })
@@ -167,8 +183,8 @@ export type Stay = Omit<NewBooking, 'unitId' | 'extraBed'> & {
 }
 
 /** Spreads the guests over the rooms: an adult in each, then the rest wherever there is most space. Null if they do not fit. */
-export function shareGuests(data: Data, unitIds: string[], adults: number, children: number) {
-  const rooms = unitIds.map((unitId) => ({ unitId, adults: 1, children: 0, most: roomTypeOf(data, unitId).maxGuests }))
+export function shareGuests(data: Data, unitIds: string[], adults: number, children: number, extraBeds: string[] = []) {
+  const rooms = unitIds.map((unitId) => ({ unitId, adults: 1, children: 0, most: roomHolds(data, unitId, extraBeds.includes(unitId)) }))
   if (!rooms.length || adults < rooms.length) return null
   const add = (who: 'adults' | 'children') => {
     const space = (r: (typeof rooms)[number]) => r.most - r.adults - r.children
@@ -182,9 +198,21 @@ export function shareGuests(data: Data, unitIds: string[], adults: number, child
   return rooms.map(({ unitId, adults, children }) => ({ unitId, adults, children }))
 }
 
+/** The extra beds staff ticked, and any more it takes to fit everyone in, one for each room that can take it. */
+export function bedsFor(data: Data, stay: Stay): string[] {
+  const ticked = stay.extraBeds.filter((id) => stay.unitIds.includes(id) && takesExtraBed(data, id))
+  const beds = [...ticked]
+  const fits = () => shareGuests(data, stay.unitIds, stay.adults, stay.children, beds)
+  for (const id of stay.unitIds) {
+    if (fits()) return beds
+    if (!beds.includes(id) && takesExtraBed(data, id)) beds.push(id)
+  }
+  return fits() ? beds : ticked
+}
+
 /** Extras go on the first room's bill. The advance settles the first room, then the next, so nothing is paid twice. */
 export function splitStay(data: Data, stay: Stay): NewBooking[] {
-  const shared = shareGuests(data, stay.unitIds, stay.adults, stay.children)
+  const shared = shareGuests(data, stay.unitIds, stay.adults, stay.children, stay.extraBeds)
   let left = stay.advance?.amount ?? 0
   return stay.unitIds.map((unitId, i) => {
     const own = shared?.[i] ?? { adults: stay.adults, children: stay.children }
@@ -218,8 +246,10 @@ export function roomsRefusal(data: Data, stay: Stay): string | null {
   if (unitIds.length < rooms) return `Choose ${rooms - unitIds.length} more, or change the number of rooms`
   if (unitIds.length > rooms) return `Remove ${unitIds.length - rooms}, or change the number of rooms`
   if (adults < rooms) return 'Each room needs at least one adult'
-  if (shareGuests(data, unitIds, adults, children)) return null
-  const most = unitIds.reduce((n, id) => n + roomTypeOf(data, id).maxGuests, 0)
+  const noBed = stay.extraBeds.find((id) => unitIds.includes(id) && !takesExtraBed(data, id))
+  if (noBed) return noExtraBed(noBed)
+  if (shareGuests(data, unitIds, adults, children, stay.extraBeds)) return null
+  const most = unitIds.reduce((n, id) => n + roomHolds(data, id, stay.extraBeds.includes(id)), 0)
   return unitIds.length === 1
     ? `${unitIds[0]} holds ${most} guests at most`
     : `These rooms hold ${most} guests at most, and this booking has ${adults + children}`

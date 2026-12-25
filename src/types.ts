@@ -17,7 +17,12 @@ export type RoomType = {
 }
 
 /** Something about a room worth knowing when choosing it, e.g. Pool View. The owner keeps the list in Settings. */
-export type RoomSpec = { id: string; name: string }
+export type RoomSpec = {
+  id: string
+  name: string
+  /** Marks the rooms an extra bed fits in. It stays with the specification when that is renamed. */
+  extraBed?: true
+}
 
 /**
  * Occupied and out of order are worked out from bookings and repair blocks, never stored.
@@ -29,7 +34,7 @@ export type Unit = { id: string; roomTypeId: string; clean: boolean; cleaning?: 
 export type RepairBlock = { id: string; unitId: string; from: ISODate; to: ISODate; reason: string }
 
 /**
- * Found by `mobile`. A family can share one number, so two guests may have the same mobile, but never the same name too.
+ * Found by `mobile`: 10 digits for India, or '+' and the country code for anywhere else. A family can share one number, so two guests may have the same mobile, but never the same name too.
  * `address`, `email` and `gstin` are missing when the guest has not given them.
  */
 export type Guest = { id: string; name: string; mobile: string; notes: string; address?: string; email?: string; gstin?: string }
@@ -59,7 +64,12 @@ export type Booking = {
   groupId?: string
   /** What the guest asked for, in the guest's own words. */
   requests?: string
+  /** Set once, when the guest leaves or the booking is cancelled, so the invoice never changes afterwards. */
+  closed?: Closing
 }
+
+/** `invoiceNo` is missing when there was nothing to charge. Rooms that leave together share one. */
+export type Closing = { date: ISODate; gst: RoomGst; invoiceNo?: string }
 
 export type IdType = 'Aadhaar' | 'PAN card' | 'Driving licence' | 'Passport' | 'Voter ID' | 'Other ID'
 export type GuestId = { id: string; bookingId: string; name: string; idType: IdType; last4: string }
@@ -127,8 +137,26 @@ export type Attendance = { staffId: string; date: ISODate; present: boolean }
 /** An extra staff can pick from a list, e.g. Bonfire. Becomes a Charge when added. */
 export type Extra = { name: string; price: Paise; gstRate: Percent; food?: true }
 
+/** What makes the app this resort's own: on every screen's header and footer, and on invoices. */
+export type Resort = {
+  /** Printed as typed, line by line. */
+  address: string
+  phones: string[]
+  email: string
+  tagline: string
+  /** Starts every booking and invoice number, such as SR. */
+  prefix: string
+  /** Pictures as data URLs. Missing means the logo that comes with the app. */
+  logo?: string
+  /** For white paper. */
+  paperLogo?: string
+}
+
+export type RoomGst = Pick<Settings, 'roomGstLow' | 'roomGstHigh' | 'roomGstLimit'>
+
 export type Settings = {
   resortName: string
+  resort: Resort
   demoDate: ISODate
   roomGstLow: Percent
   roomGstHigh: Percent
@@ -147,8 +175,13 @@ export type Settings = {
   twoSidedIds: IdType[]
 }
 
+/** One thing that was done. `role` is the view the app was in, not a proven person. */
+export type LogEntry = { at: string; role: Role; text: string }
+
 /** Everything the app saves. */
 export type Data = {
+  /** Oldest first. */
+  log: LogEntry[]
   settings: Settings
   roomTypes: RoomType[]
   roomSpecs: RoomSpec[]

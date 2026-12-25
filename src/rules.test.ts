@@ -10,24 +10,36 @@ import {
   blockForRepair,
   calculateBill,
   cancelBooking,
+  cancelRooms,
   changeStay,
   checkIn,
   checkOut,
   checkOutRefusal,
+  checkOutRooms,
+  clearRecords,
+  closeOldBookings,
   decideRefund,
   discountRefusal,
+  editBooking,
   endRepair,
+  financialYear,
   findClash,
   clashReason,
   clockTime,
   freeUnits,
+  hasStatus,
+  invoiceRooms,
+  invoiceTitle,
   leaveEarly,
   markAttendance,
   markRoom,
   money,
   monthRevenue,
+  nextInvoiceNo,
   parseRupees,
+  payRooms,
   presentCount,
+  printTitle,
   addStockItem,
   recordStock,
   refundDue,
@@ -54,6 +66,7 @@ import {
   statusForStay,
   statusRefusal,
   stockLeft,
+  takesExtraBed,
   todaySummary,
 } from './rules.ts'
 import { sampleData } from './sample.ts'
@@ -316,7 +329,9 @@ test('charges and payments are refused when invalid or after check-out', () => {
 test('an overpayment blocks check-out until the owner approves the refund', () => {
   let d = fresh()
   const { id } = unpaidDeparture(d)
-  d = ok(addPayment(d, id, cash(16000)))
+  // Paid in full, then ₹232 was taken off the bill
+  d = ok(addPayment(d, id, cash(15768)))
+  d = { ...d, payments: [...d.payments, { ...cash(232), id: 'over', bookingId: id, date: today, kind: 'Received' }] }
   assert.equal(refundDue(billFor(d, byId(d, id))), rs(232))
   refused(checkOut(d, id), /₹232 must be returned/)
   refused(requestRefund(d, id, cash(233), 'Receptionist'), /Only ₹232/)
@@ -632,7 +647,8 @@ test('both sides are one record under the right booking, guest and kind of ID', 
   const { pages, ...doc } = saved.idDocuments[0]
   assert.deepEqual(doc, { id: 'd1', bookingId: dirtyArrival(d).id, guestId: 'g24', adult: 1, name: 'Test Name', idType: 'Aadhaar', date: today })
   assert.deepEqual(pages.map((p) => p.side), ['front', 'back'])
-  assert.deepEqual(ok(removeIdDocument(saved, 'd1')), d)
+  assert.deepEqual(ok(removeIdDocument(saved, 'd1', 'Owner')), d)
+  refused(removeIdDocument(saved, 'd1', 'Receptionist'), /Only the owner/)
 })
 
 test('the owner decides which IDs need both sides, one kind at a time', () => {
@@ -664,4 +680,168 @@ test('check-in takes the letter at the end of a PAN, and only there', () => {
   assert.equal(pan.guestIds.at(-1)!.last4, '234F')
   refused(checkIn(d, dirtyArrival(d).id, [a, { ...b, idType: 'PAN card' }]), /PAN/)
   refused(checkIn(d, dirtyArrival(d).id, [a, { ...b, last4: '234F' }]), /4 digits/)
+})
+
+// ---------- Final invoices ----------
+
+test('a finished stay keeps its date, GST rate and invoice number for good', () => {
+  let d = fresh()
+  const { id } = unpaidDeparture(d)
+  d = ok(checkOut(ok(addPayment(d, id, cash(15768))), id))
+  const before = byId(d, id)
+  assert.equal(before.closed?.date, today)
+  assert.match(before.closed!.invoiceNo!, /^SR\/26-27\/\d{4}$/)
+  // A later day, and other rates
+  const later = ok(saveSettings({ ...d, settings: { ...d.settings, demoDate: day(40) } }, { ...d.settings, demoDate: day(40), roomGstLow: 12, roomGstHigh: 28 }, d.roomTypes, 'Owner'))
+  assert.deepEqual(byId(later, id).closed, before.closed)
+  for (const b of later.bookings) if (b.closed) assert.equal(billFor(later, b).total, billFor(d, byId(d, b.id)).total, b.id)
+  // A bill still open does follow the new rate
+  const open = find(d, (b) => b.unitId === '102' && b.status === 'Checked-in')
+  assert.notEqual(billFor(later, byId(later, open.id)).total, billFor(d, open).total)
+})
+
+test('invoice numbers never repeat or skip, and start again each April', () => {
+  const d = fresh()
+  const numbers = d.bookings.flatMap((b) => (b.closed?.invoiceNo ? [Number(b.closed.invoiceNo.split('/')[2])] : []))
+  assert.deepEqual(numbers.toSorted((a, b) => a - b), numbers.map((_, i) => i + 1))
+  assert.equal(nextInvoiceNo(d, today), `SR/26-27/${String(numbers.length + 1).padStart(4, '0')}`)
+  assert.equal(nextInvoiceNo(d, '2027-04-01'), 'SR/27-28/0001')
+  assert.deepEqual(['2027-03-31', '2027-04-01', '2099-05-01'].map(financialYear), ['26-27', '27-28', '99-00'])
+  assert.equal(closeOldBookings(d), d)
+  // Nothing was charged for the no-show, so it takes no number
+  const noShow = find(d, (b) => b.status === 'No-show')
+  assert.ok(noShow.closed && !noShow.closed.invoiceNo)
+})
+
+test('the paper is an invoice only once the bill is final', () => {
+  const d = fresh()
+  const title = (status: BookingStatus) => invoiceTitle(find(d, (b) => b.status === status))
+  assert.deepEqual([title('Confirmed'), title('Checked-in'), title('Checked-out'), title('No-show')], ['Reservation confirmation', 'Provisional bill', 'Tax invoice', 'Booking closed'])
+})
+
+test('no payment above what is due is taken', () => {
+  const d = fresh()
+  const { id } = unpaidDeparture(d)
+  refused(addPayment(d, id, cash(999999)), /Only ₹15,768 is due/)
+  refused(addPayment(ok(addPayment(d, id, cash(15768))), id, cash(1)), /Nothing is due/)
+})
+
+// ---------- Rooms booked together ----------
+
+/** 101 and 102 as one group, both in the house and due out today. */
+const pair = () => {
+  const d = fresh()
+  const rooms = d.bookings.filter((b) => b.status === 'Checked-in' && ['E5', '103'].includes(b.unitId)).map((b) => b.id)
+  const bookings = d.bookings.map((b) => (rooms.includes(b.id) ? { ...b, groupId: rooms[0], checkOut: today } : b))
+  return { d: { ...d, bookings }, rooms }
+}
+
+test('one payment settles all the rooms, and they leave on one invoice', () => {
+  const { d, rooms } = pair()
+  const due = rooms.reduce((n, id) => n + billFor(d, byId(d, id)).balance, 0)
+  refused(payRooms(d, rooms, cash(due / 100 + 1)), /Only/)
+  refused(checkOutRooms(d, rooms), /: ₹.* is still to be paid/)
+  const part = ok(payRooms(d, rooms, cash(16000)))
+  assert.deepEqual(rooms.map((id) => billFor(part, byId(part, id)).balance), [0, due - rs(16000)])
+  const left = ok(checkOutRooms(ok(payRooms(d, rooms, cash(due / 100))), rooms))
+  const [a, b] = rooms.map((id) => byId(left, id))
+  assert.equal(a.closed?.invoiceNo, b.closed?.invoiceNo)
+  assert.deepEqual(invoiceRooms(left, b).map((x) => x.id), rooms)
+  assert.equal(printTitle([a, b]), 'Tax invoice')
+  assert.deepEqual([roomState(left, 'E5'), roomState(left, '103')], ['Dirty', 'Dirty'])
+  // Left apart: two invoices, so both on one paper are only a summary
+  const paid = ok(payRooms(d, rooms, cash(due / 100)))
+  const apart = ok(checkOut(ok(checkOut(paid, rooms[0])), rooms[1]))
+  assert.equal(printTitle(rooms.map((id) => byId(apart, id))), 'Combined bill')
+})
+
+test('rooms are cancelled together, with one refund shared over their advances', () => {
+  const d = fresh()
+  const rooms = [find(d, (b) => b.guestId === 'g29').id, find(d, (b) => b.guestId === 'g30').id] // ₹4,000 and ₹8,000 paid
+  refused(cancelRooms(d, rooms, 'Cancelled', cash(12001), 'Owner'), /₹12,000, so no more/)
+  refused(cancelRooms(d, rooms, 'Cancelled', cash(-1), 'Owner'), /zero or more/)
+  const done = ok(cancelRooms(d, rooms, 'Cancelled', cash(5000), 'Owner'))
+  assert.deepEqual(rooms.map((id) => billFor(done, byId(done, id)).total), [0, rs(7000)])
+  assert.deepEqual(rooms.map((id) => billFor(done, byId(done, id)).balance), [0, 0])
+  assert.deepEqual(rooms.map((id) => !!byId(done, id).closed?.invoiceNo), [false, true])
+  assert.deepEqual(d, fresh())
+})
+
+// ---------- Changing a booking, and extra beds ----------
+
+const editOf = (b: Booking) => ({
+  adults: b.adults, children: b.children, mealPlan: b.mealPlan, discountPerNight: b.discountPerNight, source: b.source, extraBed: b.extraBedPerNight > 0, requests: b.requests ?? '',
+})
+
+test('guests, meals, discount and requests of a saved booking can be changed', () => {
+  const d = fresh()
+  const b = find(d, (x) => x.unitId === '201' && x.status === 'Confirmed')
+  const edited = (change: Partial<ReturnType<typeof editOf>>) => editBooking(d, b.id, { ...editOf(b), ...change })
+  const next = byId(ok(edited({ adults: 3, children: 1, mealPlan: 'With breakfast', discountPerNight: rs(100), requests: ' Quiet ' })), b.id)
+  assert.deepEqual([next.adults, next.children, next.pricePerNight, next.discountPerNight, next.requests], [3, 1, rs(5100), rs(100), 'Quiet'])
+  assert.deepEqual(byId(ok(edited({})), b.id), { ...b, requests: undefined })
+  refused(edited({ adults: 0 }), /one adult/)
+  refused(edited({ adults: 5 }), /holds 4 guests/)
+  assert.equal(byId(ok(edited({ adults: 5, extraBed: true })), b.id).extraBedPerNight, rs(1000))
+  refused(edited({ discountPerNight: rs(700) }), /above 15%/)
+  const here = unpaidDeparture(d)
+  refused(editBooking(d, here.id, { ...editOf(here), adults: 1 }), /after check-in/)
+  refused(editBooking(d, find(d, (x) => x.status === 'Checked-out').id, editOf(b)), /cannot be changed/)
+})
+
+test('once the owner marks rooms for an extra bed, only those take one', () => {
+  const d = fresh()
+  assert.ok(takesExtraBed(d, '107'))
+  const marked = ok(setSpecRooms(d, spec(d, 'Extra Bed Available').id, ['201'], 'Owner'))
+  assert.deepEqual(['201', '107'].map((id) => takesExtraBed(marked, id)), [true, false])
+  assert.deepEqual(freeUnits(marked, day(1), day(2), 1, find(d, (b) => b.unitId === '201' && b.status === 'Confirmed').id, true).map((u) => u.id), ['201'])
+  // Renamed, it still means the same
+  const renamed = ok(saveSpec(marked, { ...spec(marked, 'Extra Bed Available'), name: 'Cot' }, 'Owner'))
+  assert.equal(takesExtraBed(renamed, '107'), false)
+  const inBed = find(marked, (b) => b.unitId === '205' && b.status === 'Checked-in') // has an extra bed already
+  refused(changeStay(marked, inBed.id, { unitId: '107' }), /does not fit in 107/)
+})
+
+test('Booked counts every room with a guest to come tonight, whatever its state now', () => {
+  const d = fresh()
+  const booked = d.units.filter((u) => hasStatus(d, u.id, 'Booked')).map((u) => u.id)
+  assert.deepEqual(booked.toSorted(), ['104', '204', 'E5', 'F2'])
+  assert.equal(booked.length, todaySummary(d).arrivals.length)
+})
+
+// ---------- The resort's own details ----------
+
+test('room types can be added, renamed and removed, but not while they have rooms', () => {
+  const d = fresh()
+  const tent = { id: '', name: ' Garden  Tent ', beds: '1 bed', roomOnlyPrice: rs(3000), withBreakfastPrice: rs(3300), maxGuests: 2 }
+  const added = ok(saveSettings(d, d.settings, [...d.roomTypes, tent], 'Owner'))
+  const type = added.roomTypes.at(-1)!
+  assert.ok(type.id && type.name === 'Garden Tent')
+  assert.equal(ok(addUnit(added, 'T1', type.id, 'Owner')).units.at(-1)!.roomTypeId, type.id)
+  assert.equal(ok(saveSettings(added, d.settings, d.roomTypes, 'Owner')).roomTypes.length, 4)
+  refused(saveSettings(d, d.settings, d.roomTypes.slice(1), 'Owner'), /Deluxe Room still has rooms/)
+  refused(saveSettings(d, d.settings, [...d.roomTypes, { ...tent, name: 'deluxe room' }], 'Owner'), /twice/)
+  refused(saveSettings(d, d.settings, [...d.roomTypes, { ...tent, name: ' ' }], 'Owner'), /name/)
+})
+
+test('another resort can put in its own details, and numbers follow its letters', () => {
+  const d = fresh()
+  const resort = (change: object) => saveSettings(d, { ...d.settings, resort: { ...d.settings.resort, ...change } }, d.roomTypes, 'Owner')
+  const own = ok(resort({ address: ' 1 Beach Road \n\n Goa ', phones: ['0832 1', ' '], email: '', prefix: 'bay' }))
+  assert.deepEqual([own.settings.resort.address, own.settings.resort.phones, own.settings.resort.prefix], ['1 Beach Road\nGoa', ['0832 1'], 'BAY'])
+  assert.equal(nextInvoiceNo(own, '2027-05-01'), 'BAY/27-28/0001')
+  refused(resort({ prefix: 'SAGAR' }), /1 to 4 letters/)
+  refused(resort({ address: ' ' }), /address/)
+  refused(resort({ phones: [''] }), /phone/)
+  refused(resort({ email: 'x' }), /email/)
+})
+
+test('starting fresh leaves the rooms and prices, and nothing about people', () => {
+  const d = fresh()
+  const empty = ok(clearRecords(d, 'Owner'))
+  assert.deepEqual([empty.units.length, empty.settings, empty.roomTypes, empty.roomSpecs], [95, d.settings, d.roomTypes, d.roomSpecs])
+  assert.ok(empty.units.every((u) => u.clean))
+  const { settings: _, roomTypes: _t, roomSpecs: _s, units: _u, ...people } = empty
+  assert.ok(Object.values(people).every((list) => list.length === 0))
+  refused(clearRecords(d, 'Receptionist'), /Only the owner/)
 })

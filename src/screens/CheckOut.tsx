@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { GuestListPage } from '../filters.tsx'
 import PrintedInvoice from '../Invoice.tsx'
 import { loadInvoiceFont } from '../invoiceFont.ts'
@@ -11,15 +12,20 @@ import {
   changeStay,
   checkOut,
   checkOutRefusal,
+  checkOutRooms,
   earlyCheckOut,
   freeUnits,
   groupOf,
   guestName,
-  invoiceTitle,
+  invoiceRooms,
   leaveEarly,
   money,
   nightsBetween,
+  numbersOf,
+  pageFooter,
   parseRupees,
+  payRooms,
+  printTitle,
   refundDue,
   requestRefund,
   roomState,
@@ -29,6 +35,7 @@ import {
   specsOf,
 } from '../rules.ts'
 import type { Booking, Data, Guest, Paise, PaymentMode } from '../types.ts'
+import { saveFile } from '../saveFile.ts'
 import { Button, Card, ErrorNote, Field, Input, Label, Page, Select } from '../ui.tsx'
 import { type ScreenProps, useAction } from './props.ts'
 
@@ -86,6 +93,30 @@ function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Bo
   const staying = booking.status === 'Checked-in'
   const open = staying || booking.status === 'Confirmed'
   const guest = data.guests.find((g) => g.id === booking.guestId)!
+  // Rooms that left together share one invoice, so any of them prints all of it
+  const own = invoiceRooms(data, booking)
+  const [printing, setPrinting] = useState<Booking[]>()
+  const [making, setMaking] = useState(false)
+  const [printError, setPrintError] = useState('')
+
+  /** The paper has to hold the right rooms before it is printed or copied. */
+  const print = async (rooms: Booking[]) => {
+    flushSync(() => setPrinting(rooms))
+    addEventListener('afterprint', () => setPrinting(undefined), { once: true })
+    await printInvoice(rooms)
+  }
+  const download = async (rooms: Booking[]) => {
+    flushSync(() => (setPrinting(rooms), setMaking(true), setPrintError('')))
+    try {
+      const { invoicePdf } = await import('../invoicePdf.ts')
+      const name = fileName(rooms)
+      saveFile(await invoicePdf(document.querySelector<HTMLElement>('#printed-invoice article')!, name, pageFooter(data, rooms)), `${name}.pdf`)
+    } catch {
+      setPrintError('The PDF could not be made. Print instead, and choose “Save as PDF” as the printer.')
+    }
+    setMaking(false)
+    setPrinting(undefined)
+  }
 
   return (
     <Page
@@ -99,12 +130,23 @@ function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Bo
               <span className="font-semibold">Requests:</span> {booking.requests}
             </p>
           )}
-          {booking.groupId && <GroupBills data={data} booking={booking} go={go} />}
+          {booking.groupId && <GroupBills {...{ data, save, booking, go, making }} print={print} download={download} />}
           <BillLines data={data} booking={booking} bill={bill} />
-          <Button className="mt-4 w-full" onClick={() => printInvoice(booking)}>
-            Print or download {invoiceTitle(booking).toLowerCase()}
-          </Button>
-          <p className="mt-2 text-center text-sm text-stone-600">For a PDF, choose “Save as PDF” as the printer.</p>
+          {booking.closed?.invoiceNo && (
+            <p className="mt-3 text-sm text-stone-600">
+              Invoice {booking.closed.invoiceNo}, {shortDate(booking.closed.date)}
+              {own.length > 1 && `, for rooms ${own.map((b) => b.unitId).join(', ')} together`}
+            </p>
+          )}
+          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+            <Button look="primary" disabled={making} onClick={() => download(own)}>
+              {making ? 'Making the PDF…' : 'Download PDF'}
+            </Button>
+            <Button onClick={() => print(own)}>Print {printTitle(own).toLowerCase()}</Button>
+          </div>
+          <div className="mt-2">
+            <ErrorNote>{printError}</ErrorNote>
+          </div>
         </Card>
 
         <div className="space-y-4">
@@ -137,7 +179,7 @@ function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Bo
               save={save}
             />
           )}
-          {open && (
+          {open && bill.balance > 0 && (
             <MoneyForm
               key={`payment-${data.payments.length}-${bill.balance}`}
               title="Record a payment"
@@ -152,15 +194,40 @@ function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Bo
           <InvoiceForm key={JSON.stringify([guest.address, guest.email, guest.gstin])} data={data} guest={guest} save={save} />
         </div>
       </div>
-      <PrintedInvoice data={data} booking={booking} bill={bill} />
+      <PrintedInvoice data={data} bookings={printing ?? own} />
     </Page>
   )
 }
 
-/** Each room of a group has its own bill. These open the others. */
-function GroupBills({ data, booking, go }: Pick<ScreenProps, 'data' | 'go'> & { booking: Booking }) {
+type GroupProps = Pick<ScreenProps, 'data' | 'save' | 'go'> & {
+  booking: Booking
+  making: boolean
+  print: (rooms: Booking[]) => void
+  download: (rooms: Booking[]) => void
+}
+
+/** Each room of a group has its own bill. These open the others, or deal with all of them at once. */
+function GroupBills({ data, save, booking, go, making, print, download }: GroupProps) {
+  const action = useAction(save)
+  const [paying, setPaying] = useState(false)
   const rooms = groupOf(data, booking)
   const due = rooms.reduce((n, b) => n + billFor(data, b).balance, 0)
+  // Rooms already closed or cancelled take no more payments
+  const open = rooms.filter((b) => b.status === 'Checked-in' || b.status === 'Confirmed')
+  const openDue = open.reduce((n, b) => n + Math.max(0, billFor(data, b).balance), 0)
+  const staying = rooms.filter((b) => b.status === 'Checked-in')
+  const early = staying.filter((b) => b.checkOut > earlyCheckOut(data, b))
+  const printable = rooms.filter((b) => b.status !== 'Cancelled' && b.status !== 'No-show')
+
+  const allLeaving = () => {
+    let next = data
+    for (const b of early) {
+      const result = leaveEarly(next, b.id)
+      if (!result.ok) return action.setError(result.reason)
+      next = result.data
+    }
+    action.run({ ok: true, data: next })
+  }
   return (
     <div className="mb-3 rounded-lg bg-primary-50 p-3 text-sm text-primary-dark">
       <p className="mb-2">
@@ -174,6 +241,42 @@ function GroupBills({ data, booking, go }: Pick<ScreenProps, 'data' | 'go'> & { 
           </Button>
         ))}
       </div>
+      <div className="mt-3 flex flex-wrap gap-2 border-t border-primary-100 pt-3">
+        {openDue > 0 && open.length > 1 && (
+          <Button look="primary" aria-expanded={paying} onClick={() => setPaying(!paying)}>
+            Pay for all rooms
+          </Button>
+        )}
+        {early.length > 1 && <Button onClick={allLeaving}>All leaving today</Button>}
+        {staying.length > 1 && (
+          <Button onClick={() => action.run(checkOutRooms(data, staying.map((b) => b.id)))}>Check out all {staying.length} rooms</Button>
+        )}
+        {printable.length > 1 && (
+          <>
+            <Button disabled={making} onClick={() => download(printable)}>
+              Download combined PDF
+            </Button>
+            <Button onClick={() => print(printable)}>Print combined</Button>
+          </>
+        )}
+      </div>
+      {action.error && (
+        <div className="mt-3">
+          <ErrorNote>{action.error}</ErrorNote>
+        </div>
+      )}
+      {paying && openDue > 0 && (
+        <div className="mt-3 text-base">
+          <MoneyForm
+            key={openDue}
+            title="One payment for all rooms"
+            button="Add payment"
+            start={openDue}
+            onSave={(p) => payRooms(data, open.map((b) => b.id), p)}
+            save={save}
+          />
+        </div>
+      )}
     </div>
   )
 }
@@ -238,12 +341,18 @@ function BillLines({ data, booking, bill }: { data: Data; booking: Booking; bill
 }
 
 /** "Save as PDF" suggests the page title as the file name, so name the invoice while printing. */
-async function printInvoice(booking: Booking) {
+async function printInvoice(rooms: Booking[]) {
   await loadInvoiceFont()
   const title = document.title
-  document.title = `${invoiceTitle(booking)} ${booking.id}`
+  document.title = fileName(rooms)
   addEventListener('afterprint', () => (document.title = title), { once: true })
   window.print()
+}
+
+/** An invoice number has slashes, which a file name cannot. */
+function fileName(rooms: Booking[]): string {
+  const title = printTitle(rooms)
+  return `${title} ${title === 'Tax invoice' ? rooms[0].closed!.invoiceNo!.replaceAll('/', '-') : numbersOf(rooms)}`
 }
 
 function InvoiceForm({ data, guest, save }: { data: Data; guest: Guest; save: (next: Data) => void }) {
@@ -386,7 +495,7 @@ function StayForm({ data, booking, save }: { data: Data; booking: Booking; save:
   const extend = () => {
     if (until <= booking.checkOut) return action.setError(`Choose a date after ${shortDate(booking.checkOut)}`)
     if (action.run(changeStay(data, booking.id, { checkOut: until }))) return
-    const units = freeUnits(data, today, until, booking.adults + booking.children, booking.id)
+    const units = freeUnits(data, today, until, booking.adults + booking.children, booking.id, booking.extraBedPerNight > 0)
     setOffered(units.filter((u) => u.id !== booking.unitId && roomState(data, u.id) === 'Clean').map((u) => u.id))
   }
 

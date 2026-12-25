@@ -11,7 +11,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@expo-google-fonts/montserrat": "^0.4.2",
     "@fontsource-variable/montserrat": "^5.3.1",
+    "jspdf": "^4.2.1",
     "lucide-react": "^1.96.0",
     "motion": "^15.0.3",
     "react": "^19.3.1",

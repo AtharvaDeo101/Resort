@@ -33,6 +33,26 @@ export const saveImages = (images: { key: string; image: Blob }[]) =>
 
 export const removeImages = (keys: string[]) => change((store) => keys.forEach((key) => store.delete(key)))
 
+/** For a backup, and for putting one back. */
+export async function allImages(): Promise<{ key: string; image: Blob }[]> {
+  const db = await database()
+  try {
+    return await new Promise((resolve, reject) => {
+      const images: { key: string; image: Blob }[] = []
+      const request = db.transaction(STORE).objectStore(STORE).openCursor()
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) return resolve(images)
+        images.push({ key: String(cursor.key), image: cursor.value })
+        cursor.continue()
+      }
+      request.onerror = () => reject(request.error)
+    })
+  } finally {
+    db.close()
+  }
+}
+
 export async function loadImage(key: string): Promise<Blob | undefined> {
   const db = await database()
   try {

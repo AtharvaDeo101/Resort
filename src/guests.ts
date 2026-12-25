@@ -1,6 +1,24 @@
 import { billFor, checkGuestDetails, type GuestDetails, type Result } from './rules.ts'
-import { cleanMobile } from './newBooking.ts'
-import type { Booking, Data } from './types.ts'
+import { badMobile, cleanMobile, isGuestMobile } from './newBooking.ts'
+import type { Booking, Data, GuestId, IdDocument } from './types.ts'
+
+export type PastId = Pick<GuestId, 'name' | 'idType' | 'last4'> & { stay: Booking; scan?: IdDocument }
+
+/** The IDs shown on this guest's earlier stays, newest first and each person once, with the scan if there is one. */
+export function pastIds(data: Data, booking: Booking): PastId[] {
+  const stays = data.bookings
+    .filter((b) => b.guestId === booking.guestId && b.id !== booking.id)
+    .toSorted((a, b) => b.checkIn.localeCompare(a.checkIn))
+  const found: PastId[] = []
+  for (const stay of stays)
+    for (const { name, idType, last4 } of data.guestIds.filter((g) => g.bookingId === stay.id)) {
+      const same = (other: string) => other.trim().toLowerCase() === name.toLowerCase()
+      if (found.some((f) => same(f.name))) continue
+      const scan = data.idDocuments.findLast((d) => d.guestId === booking.guestId && d.idType === idType && same(d.name))
+      found.push({ name, idType, last4, stay, scan })
+    }
+  return found
+}
 
 /** A guest's bookings, grouped as the desk thinks of them. Every booking lands in exactly one group. */
 export function guestHistory(data: Data, guestId: string) {
@@ -28,7 +46,7 @@ export function saveGuest(
   const name = change.name.trim()
   if (!name) return { ok: false, reason: 'Enter the guest’s name' }
   const mobile = change.mobile === undefined ? guest.mobile : cleanMobile(change.mobile)
-  if (!/^\d{10}$/.test(mobile)) return { ok: false, reason: 'Enter a 10-digit mobile number' }
+  if (!isGuestMobile(mobile)) return { ok: false, reason: badMobile }
   if (data.guests.some((g) => g.id !== guestId && g.mobile === mobile && g.name.toLowerCase() === name.toLowerCase()))
     return { ok: false, reason: `${name} is already saved with ${mobile}` }
   const { address, email, gstin } = change
