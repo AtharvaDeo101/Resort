@@ -12,12 +12,16 @@ import {
   cancelBooking,
   cancelRooms,
   changeStay,
+  chargeOverstay,
   checkIn,
   checkOut,
   checkOutRefusal,
   checkOutRooms,
   clearRecords,
   closeOldBookings,
+  correctEntry,
+  correctionsWaiting,
+  decideCorrection,
   decideRefund,
   discountRefusal,
   editBooking,
@@ -30,12 +34,14 @@ import {
   hasStatus,
   invoiceRooms,
   invoiceTitle,
+  keepInvoiceNumbers,
   leaveEarly,
   markAttendance,
   markRoom,
   money,
   monthRevenue,
   nextInvoiceNo,
+  overstay,
   parseRupees,
   payRooms,
   presentCount,
@@ -68,6 +74,7 @@ import {
   stockLeft,
   takesExtraBed,
   todaySummary,
+  waiveOverstay,
 } from './rules.ts'
 import { sampleData } from './sample.ts'
 import type { Booking, BookingStatus, Data } from './types.ts'
@@ -839,9 +846,75 @@ test('another resort can put in its own details, and numbers follow its letters'
 test('starting fresh leaves the rooms and prices, and nothing about people', () => {
   const d = fresh()
   const empty = ok(clearRecords(d, 'Owner'))
-  assert.deepEqual([empty.units.length, empty.settings, empty.roomTypes, empty.roomSpecs], [95, d.settings, d.roomTypes, d.roomSpecs])
+  const { invoicesUsed: used, ...settings } = empty.settings
+  assert.deepEqual([empty.units.length, settings, empty.roomTypes, empty.roomSpecs], [95, d.settings, d.roomTypes, d.roomSpecs])
+  // Numbers already on a guest's paper are never given again
+  assert.deepEqual([nextInvoiceNo(empty, today), Object.keys(used!)], [nextInvoiceNo(d, today), ['26-27']])
+  assert.equal(nextInvoiceNo(ok(clearRecords(d, 'Owner', true)), today), 'SR/26-27/0001')
   assert.ok(empty.units.every((u) => u.clean))
   const { settings: _, roomTypes: _t, roomSpecs: _s, units: _u, ...people } = empty
   assert.ok(Object.values(people).every((list) => Array.isArray(list) && list.length === 0))
   refused(clearRecords(d, 'Receptionist'), /Only the owner/)
+})
+
+test('a guest who stays longer than booked is charged, or let off with a reason, before check-out', () => {
+  const d = fresh()
+  const { id } = unpaidDeparture(d)
+  const late = { ...d, settings: { ...d.settings, demoDate: day(3) } }
+  const settled = ok(addPayment(late, id, cash(15768)))
+  assert.equal(overstay(late, byId(late, id)), 3)
+  refused(checkOut(settled, id), /stayed 3 nights past 23 Dec/)
+
+  // The next guest of that room is still booked in it
+  refused(chargeOverstay(settled, [id]), /is taken by/)
+  const moved = d.bookings.filter((b) => b.unitId === 'E5' && b.status === 'Confirmed').reduce((x, b) => ok(changeStay(x, b.id, { unitId: 'E9' })), settled)
+  const charged = ok(chargeOverstay(moved, [id]))
+  assert.equal(byId(charged, id).checkOut, day(3))
+  assert.equal(billFor(charged, byId(charged, id)).nights, billFor(d, byId(d, id)).nights + 3)
+  refused(checkOut(charged, id), /still to be paid/)
+
+  refused(waiveOverstay(settled, id, ' '), /why/)
+  const waived = ok(waiveOverstay(settled, id, 'Road closed'))
+  assert.equal(byId(ok(checkOut(waived, id)), id).status, 'Checked-out')
+  // Another night later it is asked again
+  refused(checkOut({ ...waived, settings: { ...waived.settings, demoDate: day(4) } }, id), /4 nights/)
+  assert.equal(overstay(d, byId(d, id)), 0)
+})
+
+test('a wrong charge or payment is cancelled by the owner, and never deleted', () => {
+  const d = fresh()
+  const { id } = unpaidDeparture(d)
+  const paid = ok(addPayment(ok(addCharge(d, id, { description: 'Lunch', amount: rs(500), gstRate: 18 })), id, cash(4000)))
+  const payment = { kind: 'payments' as const, id: paid.payments.at(-1)!.id }
+  const charge = { kind: 'charges' as const, id: paid.charges.at(-1)!.id }
+  const balance = (x: Data) => billFor(x, byId(x, id)).balance
+
+  refused(correctEntry(paid, payment, '', 'Owner'), /what was wrong/)
+  const asked = ok(correctEntry(paid, payment, 'It was 400', 'Receptionist'))
+  assert.equal(balance(asked), balance(paid))
+  assert.deepEqual(correctionsWaiting(asked).map((c) => [c.what, c.amount, c.reason]), [['Payment by Cash', rs(4000), 'It was 400']])
+  refused(checkOut(asked, id), /correction is waiting/)
+  refused(decideCorrection(asked, payment, true, 'Receptionist'), /Only the owner/)
+  refused(correctEntry(asked, payment, 'Again', 'Receptionist'), /already waiting/)
+  const approved = ok(decideCorrection(asked, payment, true, 'Owner'))
+  assert.equal(balance(approved), balance(paid) + rs(4000))
+  assert.equal(approved.payments.length, paid.payments.length)
+  assert.equal(todaySummary(approved).received.length, todaySummary(d).received.length)
+  assert.equal(monthRevenue(approved).received, monthRevenue(d).received)
+  assert.equal(balance(ok(decideCorrection(asked, payment, false, 'Owner'))), balance(paid))
+  refused(correctEntry(approved, payment, 'Again', 'Owner'), /already cancelled/)
+  assert.equal(balance(ok(correctEntry(paid, charge, 'Wrong room', 'Owner'))), balance(paid) - rs(590))
+
+  const old = d.bookings.find((b) => b.status === 'Checked-out' && d.payments.some((p) => p.bookingId === b.id))!
+  refused(correctEntry(d, { kind: 'payments', id: d.payments.find((p) => p.bookingId === old.id)!.id }, 'Late', 'Owner'), /cannot be changed/)
+})
+
+test('a backup put back never brings an invoice number round again', () => {
+  const real = (d: Data): Data => ({ ...d, payments: d.payments.map((p) => ({ ...p, reference: '' })) })
+  const backup = real(fresh())
+  const { id } = unpaidDeparture(backup)
+  const later = ok(checkOut(ok(addPayment(backup, id, cash(15768))), id))
+  assert.equal(nextInvoiceNo(keepInvoiceNumbers(backup, later), today), nextInvoiceNo(later, today))
+  // The made-up guests of a new computer do not count
+  assert.equal(nextInvoiceNo(keepInvoiceNumbers(ok(clearRecords(backup, 'Owner', true)), fresh()), today), 'SR/26-27/0001')
 })

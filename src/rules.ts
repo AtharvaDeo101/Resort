@@ -8,6 +8,7 @@ import type {
   Booking,
   BookingStatus,
   Charge,
+  Correction,
   Data,
   Guest,
   GuestId,
@@ -101,7 +102,7 @@ export function newId(prefix: string, existing: { id: string }[]): string {
 
 // ---------- Permissions ----------
 
-export type OwnerArea = 'revenue' | 'approve refunds' | 'manage stock' | 'staff' | 'settings'
+export type OwnerArea = 'revenue' | 'approve refunds' | 'approve corrections' | 'manage stock' | 'staff' | 'settings'
 
 /** Bookings, check-in, check-out, payments, rooms and guests are open to both, so they are not listed. */
 export const can = (role: Role, _area: OwnerArea) => role === 'Owner'
@@ -366,8 +367,13 @@ type StayPrice = Pick<
   'checkIn' | 'checkOut' | 'pricePerNight' | 'discountPerNight' | 'extraBedPerNight' | 'status'
 >
 
+/** False once the owner has taken a wrong charge or payment off. */
+export const counts = (entry: { correction?: Correction }) => entry.correction?.state !== 'Approved'
+
 /** Works for a booking that is not saved yet too, so New booking can show the price live. */
-export function calculateBill(stay: StayPrice, charges: Charge[], payments: Payment[], s: Settings): Bill {
+export function calculateBill(stay: StayPrice, allCharges: Charge[], allPayments: Payment[], s: Settings): Bill {
+  const charges = allCharges.filter(counts)
+  const payments = allPayments.filter(counts)
   // A stay that never happened has no room charge, only a cancellation charge if one was kept.
   const stayed = stay.status !== 'Cancelled' && stay.status !== 'No-show'
   const nights = stayed ? nightsBetween(stay.checkIn, stay.checkOut) : 0
@@ -428,11 +434,31 @@ export function financialYear(date: ISODate): string {
   return [start, start + 1].map((y) => String((y + 100) % 100).padStart(2, '0')).join('-')
 }
 
+/** The highest number given in each financial year, including those of bookings that were cleared since. */
+export function invoicesUsed(data: Data): Record<string, number> {
+  const used = { ...data.settings.invoicesUsed }
+  for (const b of data.bookings) {
+    const [, year, number] = b.closed?.invoiceNo?.split('/') ?? []
+    if (Number(number)) used[year] = Math.max(used[year] ?? 0, Number(number))
+  }
+  return used
+}
+
 /** One unbroken series for each financial year, such as SR/26-27/0042. At most 16 characters, as GST asks. */
 export function nextInvoiceNo(data: Data, date: ISODate): string {
-  const year = `/${financialYear(date)}/`
-  const used = data.bookings.map((b) => b.closed?.invoiceNo?.split(year)[1]).map(Number)
-  return `${data.settings.resort.prefix}${year}${String(Math.max(0, ...used.filter(Number.isFinite)) + 1).padStart(4, '0')}`
+  const year = financialYear(date)
+  return `${data.settings.resort.prefix}/${year}/${String((invoicesUsed(data)[year] ?? 0) + 1).padStart(4, '0')}`
+}
+
+/** The made-up guests the app starts with. Their invoices were never given to anyone. */
+const isPractice = (data: Data) => data.payments.some((p) => p.reference.startsWith('DEMO'))
+
+/** For a backup put back over newer records: numbers given since the backup was made are not given again. */
+export function keepInvoiceNumbers(next: Data, present: Data): Data {
+  if (isPractice(present)) return next
+  const used = invoicesUsed(next)
+  for (const [year, number] of Object.entries(invoicesUsed(present))) used[year] = Math.max(used[year] ?? 0, number)
+  return { ...next, settings: { ...next.settings, invoicesUsed: used } }
 }
 
 /** Fixes the date, GST rates and invoice number of these bookings for good. They share one invoice. */
@@ -616,6 +642,59 @@ export function decideRefund(data: Data, paymentId: string, approve: boolean, ro
   return done({ ...data, payments: data.payments.map((p) => (p.id === paymentId ? decided : p)) })
 }
 
+// ---------- Wrong charges and payments ----------
+
+/** One line on a bill that staff can say is wrong. */
+export type Entry = { kind: 'charges' | 'payments'; id: string }
+
+const entryOf = (data: Data, { kind, id }: Entry): Charge | Payment | undefined => data[kind].find((x) => x.id === id)
+
+function withCorrection(data: Data, { kind, id }: Entry, correction: Correction): Data {
+  const mark = <T extends Charge | Payment>(list: T[]) => list.map((x) => (x.id === id ? { ...x, correction } : x))
+  return kind === 'charges' ? { ...data, charges: mark(data.charges) } : { ...data, payments: mark(data.payments) }
+}
+
+/** Why this line cannot be corrected, or null if it can. */
+export function correctionRefusal(data: Data, entry: Entry): string | null {
+  const found = entryOf(data, entry)
+  if (!found) return 'This entry is no longer there'
+  const booking = bookingOf(data, found.bookingId)
+  if (!isActive(booking)) return `${booking.id} is ${booking.status}, so its bill cannot be changed`
+  if (!counts(found)) return 'This entry is already cancelled'
+  if (found.correction?.state === 'Requested') return 'This correction is already waiting for the owner'
+  if ('kind' in found && found.kind === 'Refunded' && found.approval !== 'Approved') return 'This refund was not paid out, so there is nothing to correct'
+  return null
+}
+
+/** Takes a wrong charge or payment off the bill. The owner's own correction counts at once; the receptionist's waits. */
+export function correctEntry(data: Data, entry: Entry, reason: string, role: Role): Result {
+  const refusal = correctionRefusal(data, entry)
+  if (refusal) return refuse(refusal)
+  if (!reason.trim()) return refuse('Enter what was wrong')
+  return done(withCorrection(data, entry, { state: can(role, 'approve corrections') ? 'Approved' : 'Requested', reason: reason.trim() }))
+}
+
+export function decideCorrection(data: Data, entry: Entry, approve: boolean, role: Role): Result {
+  if (!can(role, 'approve corrections')) return ownerOnly('approve a correction')
+  const found = entryOf(data, entry)
+  if (found?.correction?.state !== 'Requested') return refuse('This correction is not waiting for approval')
+  return done(withCorrection(data, entry, { ...found.correction, state: approve ? 'Approved' : 'Rejected' }))
+}
+
+export type WaitingCorrection = Entry & { bookingId: string; what: string; amount: Paise; reason: string }
+
+/** Corrections the owner has not decided yet, for every booking or just one. */
+export function correctionsWaiting(data: Data, bookingId?: string): WaitingCorrection[] {
+  const waiting = <T extends Charge | Payment>(kind: Entry['kind'], list: T[], what: (x: T) => string) =>
+    list
+      .filter((x) => x.correction?.state === 'Requested' && (!bookingId || x.bookingId === bookingId))
+      .map((x) => ({ kind, id: x.id, bookingId: x.bookingId, what: what(x), amount: x.amount, reason: x.correction!.reason }))
+  return [
+    ...waiting('charges', data.charges, (c) => c.description),
+    ...waiting('payments', data.payments, (p) => `${p.kind === 'Received' ? 'Payment' : 'Refund'} by ${p.mode}`),
+  ]
+}
+
 // ---------- Booking statuses ----------
 
 const nextStatuses: Record<BookingStatus, BookingStatus[]> = {
@@ -719,6 +798,37 @@ export function earlyCheckOut(data: Data, booking: Booking): ISODate {
 export const leaveEarly = (data: Data, bookingId: string): Result =>
   changeStay(data, bookingId, { checkOut: earlyCheckOut(data, bookingOf(data, bookingId)) })
 
+/** Nights the guest has stayed past the booked check-out. None once they are charged, or waived up to today. */
+export function overstay(data: Data, booking: Booking): number {
+  const today = data.settings.demoDate
+  if (booking.status !== 'Checked-in' || (booking.waived && booking.waived.until >= today)) return 0
+  return Math.max(0, nightsBetween(booking.checkOut, today))
+}
+
+/** Adds the extra nights to the bill, at the agreed price. */
+export function chargeOverstay(data: Data, bookingIds: string[]): Result {
+  let next = data
+  for (const id of bookingIds) {
+    const booking = bookingOf(next, id)
+    if (!overstay(next, booking)) continue
+    // Someone who was due in this room on those nights, and could not have it
+    const clash = findClash(next, booking.unitId, booking.checkOut, data.settings.demoDate, id)
+    if (clash) return refuse(`${clashReason(next, clash)}. Move or end that first`)
+    const result = changeStay(next, id, { checkOut: data.settings.demoDate })
+    if (!result.ok) return result
+    next = result.data
+  }
+  return done(next)
+}
+
+/** Lets the guest off the extra nights. The reason stays with the booking and goes in the activity log. */
+export function waiveOverstay(data: Data, bookingId: string, reason: string): Result {
+  const booking = bookingOf(data, bookingId)
+  if (!overstay(data, booking)) return refuse('There are no extra nights to waive')
+  if (!reason.trim()) return refuse('Enter why the extra nights are free')
+  return done(withBooking(data, { ...booking, waived: { until: data.settings.demoDate, reason: reason.trim() } }))
+}
+
 export function checkInRefusal(data: Data, bookingId: string): string | null {
   const booking = bookingOf(data, bookingId)
   const today = data.settings.demoDate
@@ -805,6 +915,9 @@ export function checkOutRefusal(data: Data, bookingId: string): string | null {
   if (status) return status
   if (booking.checkOut > earlyCheckOut(data, booking))
     return `This stay runs until ${shortDate(booking.checkOut)}. Choose “Leaving today” first`
+  const extra = overstay(data, booking)
+  if (extra) return `The guest stayed ${extra} ${extra === 1 ? 'night' : 'nights'} past ${shortDate(booking.checkOut)}. Charge or waive ${extra === 1 ? 'it' : 'them'} first`
+  if (correctionsWaiting(data, bookingId).length) return 'A correction is waiting for the owner'
   const { balance, refundsWaiting } = billFor(data, booking)
   if (balance > 0) return `${money(balance)} is still to be paid`
   if (balance < 0)
@@ -865,11 +978,12 @@ function cancelRoom(data: Data, bookingId: string, status: Ending, refund: NewPa
     return refuse(`The guest is not due until ${shortDate(booking.checkIn)}`)
   const bill = billFor(data, booking)
   if (bill.refundsWaiting) return refuse('A refund is already waiting for the owner. Decide that one first')
+  if (correctionsWaiting(data, bookingId).length) return refuse('A correction is waiting for the owner. Decide that one first')
   const paid = paidSoFar(data, booking)
   if (!Number.isSafeInteger(refund.amount) || refund.amount < 0) return refuse('Enter a refund of zero or more')
 
-  // Extras ordered in advance were never served, so they leave the bill.
-  const charges = data.charges.filter((c) => c.bookingId !== bookingId)
+  // Extras ordered in advance were never served, so they leave the bill. Corrected ones already have.
+  const charges = data.charges.filter((c) => c.bookingId !== bookingId || !counts(c))
   if (paid > refund.amount)
     charges.push({
       id: newId('c', data.charges),
@@ -893,7 +1007,7 @@ export function todaySummary(data: Data) {
   const today = data.settings.demoDate
   const { bookings, payments, units } = data
   const staying = bookings.filter((b) => b.status === 'Checked-in')
-  const isToday = (p: Payment) => p.date === today
+  const isToday = (p: Payment) => p.date === today && counts(p)
   return {
     // Anyone still expected or still here from an earlier day stays on the list until dealt with.
     arrivals: bookings.filter((b) => b.status === 'Confirmed' && b.checkIn <= today),
@@ -911,13 +1025,14 @@ export function todaySummary(data: Data) {
     received: payments.filter((p) => p.kind === 'Received' && isToday(p)),
     refunded: payments.filter((p) => p.kind === 'Refunded' && p.approval === 'Approved' && isToday(p)),
     refundsWaiting: payments.filter((p) => p.kind === 'Refunded' && p.approval === 'Requested'),
+    correctionsWaiting: correctionsWaiting(data),
   }
 }
 
 /** Totals for the calendar month of the demo date. */
 export function monthRevenue(data: Data) {
   const month = data.settings.demoDate.slice(0, 7)
-  const inMonth = data.payments.filter((p) => p.date.startsWith(month))
+  const inMonth = data.payments.filter((p) => p.date.startsWith(month) && counts(p))
   const stays = data.bookings.filter((b) => b.status === 'Checked-out' && b.checkOut.startsWith(month))
   const sum = (list: Payment[]) => list.reduce((n, p) => n + p.amount, 0)
   return {
@@ -1070,16 +1185,20 @@ export function saveSettings(data: Data, settings: Settings, roomTypes: RoomType
   if (!own.ok) return own
   return done({
     ...data,
-    settings: { ...settings, resortName: settings.resortName.trim(), resort: own.resort, website, gstin: gstin || undefined, extras },
+    settings: { ...settings, resortName: settings.resortName.trim(), resort: own.resort, website, gstin: gstin || undefined, extras, invoicesUsed: data.settings.invoicesUsed },
     roomTypes: types.roomTypes,
   })
 }
 
-/** Removes every guest, booking, bill, scan, repair, stock movement and staff record. The resort itself stays set up. */
-export function clearRecords(data: Data, role: Role): Result {
+/**
+ * Removes every guest, booking, bill, scan, repair, stock movement and staff record. The resort itself stays set up.
+ * Invoice numbers go on from the last one, unless every bill so far was only for `practice`.
+ */
+export function clearRecords(data: Data, role: Role, practice = false): Result {
   if (!can(role, 'settings')) return ownerOnly('clear the records')
   return done({
     ...data,
+    settings: { ...data.settings, invoicesUsed: practice ? undefined : invoicesUsed(data) },
     log: [],
     units: data.units.map(({ id, roomTypeId, specIds }) => ({ id, roomTypeId, specIds, clean: true })),
     repairBlocks: [],

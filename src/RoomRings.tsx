@@ -21,8 +21,8 @@ export default function RoomRings({ data }: { data: Data }) {
   const others = [broken && `${broken} out of order`, cleaning && `${cleaning} being cleaned`].filter(Boolean).join(', ')
 
   return (
-    // Above the menu on a phone
-    <div {...boxProps} className="fixed bottom-20 left-3 z-20 md:bottom-4 md:left-4 print:hidden">
+    // Only where it fits beside the page. On a smaller screen it would cover what is being typed, and Home has the same numbers.
+    <div {...boxProps} className="fixed bottom-4 left-4 z-20 hidden min-[1360px]:block print:hidden">
       {/* Slides up out of the rings and back down. It only fades for anyone who has asked for less movement. */}
       <MotionConfig reducedMotion="user">
         <AnimatePresence>
@@ -53,7 +53,7 @@ export default function RoomRings({ data }: { data: Data }) {
         {...buttonProps}
         type="button"
         aria-label={`Rooms now: ${rings.map((r) => `${count(r.state)} ${r.state.toLowerCase()}`).join(', ')}`}
-        className="block size-14 cursor-pointer rounded-full border border-stone-200 bg-white p-1 shadow-lg shadow-black/20 hover:bg-stone-50 md:size-16"
+        className="block size-16 cursor-pointer rounded-full border border-stone-200 bg-white p-1 shadow-lg shadow-black/20 hover:bg-stone-50"
       >
         <svg aria-hidden viewBox="0 0 144 144" className="-rotate-90" fill="none" strokeWidth="14" strokeLinecap="round">
           {rings.map((r) => (

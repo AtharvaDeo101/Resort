@@ -9,11 +9,16 @@ import {
   addPayment,
   type Bill,
   billFor,
+  can,
   changeStay,
+  chargeOverstay,
   checkOut,
   checkOutRefusal,
   checkOutRooms,
+  correctEntry,
+  counts,
   earlyCheckOut,
+  type Entry,
   freeUnits,
   groupOf,
   guestName,
@@ -22,6 +27,7 @@ import {
   money,
   nightsBetween,
   numbersOf,
+  overstay,
   pageFooter,
   parseRupees,
   payRooms,
@@ -33,10 +39,11 @@ import {
   saveInvoiceDetails,
   shortDate,
   specsOf,
+  waiveOverstay,
 } from '../rules.ts'
-import type { Booking, Data, Guest, Paise, PaymentMode } from '../types.ts'
+import type { Booking, Correction, Data, Guest, Paise, PaymentMode } from '../types.ts'
 import { saveFile } from '../saveFile.ts'
-import { Button, Card, ErrorNote, Field, Input, Label, Page, Select } from '../ui.tsx'
+import { Button, Card, ErrorNote, Field, Input, Label, Page, Popup, PopupButtons, Select } from '../ui.tsx'
 import { type ScreenProps, useAction } from './props.ts'
 
 const modes: PaymentMode[] = ['Cash', 'UPI', 'Card', 'Bank']
@@ -98,6 +105,8 @@ function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Bo
   const [printing, setPrinting] = useState<Booking[]>()
   const [making, setMaking] = useState(false)
   const [printError, setPrintError] = useState('')
+  const [wrong, setWrong] = useState<Wrong>()
+  const extraNights = overstay(data, booking)
 
   /** The paper has to hold the right rooms before it is printed or copied. */
   const print = async (rooms: Booking[]) => {
@@ -131,7 +140,7 @@ function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Bo
             </p>
           )}
           {booking.groupId && <GroupBills {...{ data, save, booking, go, making }} print={print} download={download} />}
-          <BillLines data={data} booking={booking} bill={bill} />
+          <BillLines data={data} booking={booking} bill={bill} onWrong={open ? setWrong : undefined} />
           {booking.closed?.invoiceNo && (
             <p className="mt-3 text-sm text-stone-600">
               Invoice {booking.closed.invoiceNo}, {shortDate(booking.closed.date)}
@@ -150,6 +159,7 @@ function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Bo
         </Card>
 
         <div className="space-y-4">
+          {extraNights > 0 && <OverstayForm key={extraNights} data={data} booking={booking} nights={extraNights} save={save} />}
           {staying && (
             <Card>
               <Button
@@ -194,8 +204,78 @@ function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Bo
           <InvoiceForm key={JSON.stringify([guest.address, guest.email, guest.gstin])} data={data} guest={guest} save={save} />
         </div>
       </div>
+      {wrong && <WrongPopup {...{ data, role, save, wrong }} onClose={() => setWrong(undefined)} />}
       <PrintedInvoice data={data} bookings={printing ?? own} />
     </Page>
+  )
+}
+
+/** Shown before check-out when the guest stayed longer than booked, so no night is forgotten. */
+function OverstayForm({ data, booking, nights, save }: { data: Data; booking: Booking; nights: number; save: (next: Data) => Promise<boolean> }) {
+  const action = useAction(save)
+  const [waiving, setWaiving] = useState(false)
+  const [reason, setReason] = useState('')
+  const count = `${nights} extra ${nights === 1 ? 'night' : 'nights'}`
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    action.run(waiveOverstay(data, booking.id, reason))
+  }
+  return (
+    <Card title={`Stayed ${count}`}>
+      <div className="space-y-3">
+        <p>
+          This guest was due out on {shortDate(booking.checkOut)} and is still here. {nights === 1 ? 'That night is' : 'Those nights are'} not on the
+          bill yet.
+        </p>
+        <Button look="primary" className="w-full" onClick={() => action.run(chargeOverstay(data, [booking.id]))}>
+          Charge {count}
+        </Button>
+        {!waiving ? (
+          <Button className="w-full" onClick={() => setWaiving(true)}>
+            Do not charge
+          </Button>
+        ) : (
+          <form onSubmit={submit} noValidate className="space-y-3 border-t border-stone-200 pt-3">
+            <Field label={`Why ${nights === 1 ? 'is it' : 'are they'} free?`}>
+              <Input autoFocus autoComplete="off" value={reason} onChange={(e) => setReason(e.target.value)} />
+            </Field>
+            <Button type="submit" className="w-full">
+              Leave {count} off the bill
+            </Button>
+          </form>
+        )}
+        <ErrorNote>{action.error}</ErrorNote>
+      </div>
+    </Card>
+  )
+}
+
+type Wrong = Entry & { text: string }
+
+/** Nothing is deleted: the line stays under the bill as cancelled, with the reason. */
+function WrongPopup({ data, role, save, wrong, onClose }: Pick<ScreenProps, 'data' | 'role' | 'save'> & { wrong: Wrong; onClose: () => void }) {
+  const action = useAction(save)
+  const [reason, setReason] = useState('')
+  const own = can(role, 'approve corrections')
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (await action.run(correctEntry(data, wrong, reason, role))) onClose()
+  }
+  return (
+    <Popup title="Cancel a wrong entry" onClose={onClose}>
+      <form onSubmit={submit} noValidate className="space-y-3">
+        <p className="font-medium text-stone-900">{wrong.text}</p>
+        <p>
+          {own ? 'It will no longer count on this bill.' : 'It counts until the owner approves this.'} Then add the right one. If money really has to go
+          back to the guest, record a refund instead.
+        </p>
+        <Field label="What was wrong?">
+          <Input autoFocus autoComplete="off" value={reason} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+        <ErrorNote>{action.error}</ErrorNote>
+        <PopupButtons onClose={onClose}>{own ? 'Cancel this entry' : 'Send to owner'}</PopupButtons>
+      </form>
+    </Popup>
   )
 }
 
@@ -217,6 +297,7 @@ function GroupBills({ data, save, booking, go, making, print, download }: GroupP
   const openDue = open.reduce((n, b) => n + Math.max(0, billFor(data, b).balance), 0)
   const staying = rooms.filter((b) => b.status === 'Checked-in')
   const early = staying.filter((b) => b.checkOut > earlyCheckOut(data, b))
+  const late = staying.filter((b) => overstay(data, b) > 0)
   const printable = rooms.filter((b) => b.status !== 'Cancelled' && b.status !== 'No-show')
 
   const allLeaving = () => {
@@ -248,6 +329,9 @@ function GroupBills({ data, save, booking, go, making, print, download }: GroupP
           </Button>
         )}
         {early.length > 1 && <Button onClick={allLeaving}>All leaving today</Button>}
+        {late.length > 1 && (
+          <Button onClick={() => action.run(chargeOverstay(data, late.map((b) => b.id)))}>Charge extra nights for {late.length} rooms</Button>
+        )}
         {staying.length > 1 && (
           <Button onClick={() => action.run(checkOutRooms(data, staying.map((b) => b.id)))}>Check out all {staying.length} rooms</Button>
         )}
@@ -281,17 +365,42 @@ function GroupBills({ data, save, booking, go, making, print, download }: GroupP
   )
 }
 
-function Line({ label, amount, strong }: { label: string; amount: Paise; strong?: boolean }) {
+type LineProps = { label: string; amount: Paise; strong?: boolean; correction?: Correction; onWrong?: () => void }
+
+function Line({ label, amount, strong, correction, onWrong }: LineProps) {
   return (
     <div className={`flex justify-between gap-4 py-1.5 ${strong ? 'font-semibold text-stone-900' : ''}`}>
-      <dt className="min-w-0">{label}</dt>
+      <dt className="min-w-0 wrap-anywhere">
+        {label}
+        {correction?.state === 'Requested' && <span className="block text-sm text-amber-800">Reported wrong, waiting for the owner: {correction.reason}</span>}
+        {onWrong && correction?.state !== 'Requested' && (
+          <button
+            type="button"
+            aria-label={`Wrong entry: ${label}`}
+            className="ml-2 inline-flex min-h-8 cursor-pointer items-center text-sm text-primary underline hover:text-primary-dark"
+            onClick={onWrong}
+          >
+            Wrong?
+          </button>
+        )}
+      </dt>
       <dd className="shrink-0 tabular-nums">{money(amount)}</dd>
     </div>
   )
 }
 
-function BillLines({ data, booking, bill }: { data: Data; booking: Booking; bill: Bill }) {
-  const payments = data.payments.filter((p) => p.bookingId === booking.id)
+function BillLines({ data, booking, bill, onWrong }: { data: Data; booking: Booking; bill: Bill; onWrong?: (wrong: Wrong) => void }) {
+  const mine = data.payments.filter((p) => p.bookingId === booking.id)
+  const payments = mine.filter(counts)
+  const charges = data.charges.filter((c) => c.bookingId === booking.id)
+  const how = (p: (typeof mine)[number]) =>
+    `${p.kind === 'Received' ? 'Paid' : 'Returned'}: ${[p.mode, p.reference, shortDate(p.date)].filter(Boolean).join(', ')}`
+  const cancelled = [
+    ...charges.filter((c) => !counts(c)).map((c) => ({ ...c, text: `${c.description}, ${shortDate(c.date)}` })),
+    ...mine.filter((p) => !counts(p)).map((p) => ({ ...p, text: how(p) })),
+  ]
+  const report = (kind: Entry['kind'], id: string, text: string, amount: Paise) =>
+    onWrong && (() => onWrong({ kind, id, text: `${text}, ${money(amount)}` }))
   const nights = `${bill.nights} ${bill.nights === 1 ? 'night' : 'nights'}`
   return (
     <dl className="divide-y divide-stone-200">
@@ -310,7 +419,12 @@ function BillLines({ data, booking, bill }: { data: Data; booking: Booking; bill
         <div className="py-1">
           {bill.extras.map((e) => (
             <div key={e.id}>
-              <Line label={`${e.description}, ${shortDate(e.date)}`} amount={e.amount} />
+              <Line
+                label={`${e.description}, ${shortDate(e.date)}`}
+                amount={e.amount}
+                correction={charges.find((c) => c.id === e.id)?.correction}
+                onWrong={report('charges', e.id, `${e.description}, ${shortDate(e.date)}`, e.amount)}
+              />
               {e.gst > 0 && <Line label={`GST on ${e.description.toLowerCase()} (${e.gstRate}%)`} amount={e.gst} />}
             </div>
           ))}
@@ -325,9 +439,16 @@ function BillLines({ data, booking, bill }: { data: Data; booking: Booking; bill
       </div>
       <div className="pt-1">
         {payments.map((p) => {
-          const how = [p.mode, p.reference, shortDate(p.date)].filter(Boolean).join(', ')
-          if (p.kind === 'Received') return <Line key={p.id} label={`Paid: ${how}`} amount={-p.amount} />
-          if (p.approval === 'Approved') return <Line key={p.id} label={`Returned: ${how}`} amount={p.amount} />
+          if (p.kind === 'Received' || p.approval === 'Approved')
+            return (
+              <Line
+                key={p.id}
+                label={how(p)}
+                amount={p.kind === 'Received' ? -p.amount : p.amount}
+                correction={p.correction}
+                onWrong={report('payments', p.id, how(p), p.amount)}
+              />
+            )
           return (
             <p key={p.id} className="py-1.5 text-stone-600">
               Refund of {money(p.amount)} {p.approval === 'Requested' ? 'is waiting for the owner' : 'was rejected'}
@@ -336,6 +457,26 @@ function BillLines({ data, booking, bill }: { data: Data; booking: Booking; bill
         })}
         <Line label={bill.balance < 0 ? 'To return to guest' : 'Balance due'} amount={Math.abs(bill.balance)} strong />
       </div>
+      {booking.waived && (
+        <p className="py-2 text-sm text-stone-600">
+          Extra nights to {shortDate(booking.waived.until)} not charged: {booking.waived.reason}
+        </p>
+      )}
+      {cancelled.length > 0 && (
+        <div className="py-2 text-sm text-stone-600">
+          <p className="font-medium">Cancelled entries, not on the bill</p>
+          <ul>
+            {cancelled.map((c) => (
+              <li key={c.id} className="wrap-anywhere">
+                <s>
+                  {c.text}, {money(c.amount)}
+                </s>{' '}
+                {c.correction!.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </dl>
   )
 }

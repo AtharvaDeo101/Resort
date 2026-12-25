@@ -64,9 +64,14 @@ export type Booking = {
   groupId?: string
   /** What the guest asked for, in the guest's own words. */
   requests?: string
+  /** The guest stayed past `checkOut`, up to `until`, and the extra nights are not charged. Always with a reason. */
+  waived?: { until: ISODate; reason: string }
   /** Set once, when the guest leaves or the booking is cancelled, so the invoice never changes afterwards. */
   closed?: Closing
 }
+
+/** A wrong charge or payment. It is never deleted: once the owner has approved this, it no longer counts. */
+export type Correction = { state: 'Requested' | 'Approved' | 'Rejected'; reason: string }
 
 /** `invoiceNo` is missing when there was nothing to charge. Rooms that leave together share one. */
 export type Closing = { date: ISODate; gst: RoomGst; invoiceNo?: string }
@@ -97,6 +102,7 @@ export type Charge = {
   description: string
   amount: Paise
   gstRate: Percent
+  correction?: Correction
 }
 
 export type PaymentMode = 'Cash' | 'UPI' | 'Card' | 'Bank'
@@ -109,6 +115,7 @@ export type Payment = {
   amount: Paise
   mode: PaymentMode
   reference: string
+  correction?: Correction
 } & ({ kind: 'Received' } | { kind: 'Refunded'; approval: 'Requested' | 'Approved' | 'Rejected' })
 
 /** `photo` is a small picture as a data URL, for items added in the app. */
@@ -173,6 +180,8 @@ export type Settings = {
   gstin?: string
   /** The kinds of ID that must be scanned on both sides. Any other is scanned on the front only. */
   twoSidedIds: IdType[]
+  /** The highest invoice number of each financial year, kept when the bookings themselves are cleared. */
+  invoicesUsed?: Record<string, number>
 }
 
 /** One thing that was done. With a shared database, `name` is who was signed in. Without, `role` is only the view the app was in. */

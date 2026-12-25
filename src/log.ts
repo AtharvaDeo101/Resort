@@ -1,7 +1,7 @@
 // A plain sentence for everything that changed between two saves, so the owner can see what was done and when.
 
 import { guestName, money, shortDate } from './rules.ts'
-import type { Booking, Data, LogEntry, Payment } from './types.ts'
+import type { Booking, Correction, Data, LogEntry, Payment } from './types.ts'
 
 /** Enough for many months, and small beside the records themselves. */
 const most = 2000
@@ -27,6 +27,7 @@ function bookingChange(data: Data, from: Booking, to: Booking): string {
   if (from.status !== to.status) return `${who}: ${to.status.toLowerCase()}${to.closed?.invoiceNo ? `, invoice ${to.closed.invoiceNo}` : ''}`
   if (from.unitId !== to.unitId || from.checkIn !== to.checkIn || from.checkOut !== to.checkOut)
     return `${who}: now ${to.unitId}, ${shortDate(to.checkIn)} to ${shortDate(to.checkOut)}, was ${from.unitId}, ${shortDate(from.checkIn)} to ${shortDate(from.checkOut)}`
+  if (to.waived && from.waived?.until !== to.waived.until) return `${who}: extra nights to ${shortDate(to.waived.until)} not charged, ${to.waived.reason}`
   return `${who}: booking details changed`
 }
 
@@ -35,6 +36,11 @@ const paymentText = (p: Payment) =>
     ? `${p.bookingId}: ${money(p.amount)} received by ${p.mode}`
     : `${p.bookingId}: refund of ${money(p.amount)} ${p.approval.toLowerCase()}`
 
+/** Written in supabase/setup.sql too, for the shared database. */
+const correctionText = (what: string, { state, reason }: Correction) =>
+  `${what} ${{ Requested: 'reported wrong', Approved: 'cancelled', Rejected: 'kept, correction rejected' }[state]}: ${reason}`
+const corrected = (from: { correction?: Correction }, to: { correction?: Correction }) => to.correction && from.correction?.state !== to.correction.state
+
 export function changes(before: Data, after: Data): string[] {
   const lines: string[] = []
   const bookings = compare(before.bookings, after.bookings)
@@ -42,8 +48,12 @@ export function changes(before: Data, after: Data): string[] {
   for (const { from, to } of bookings.changed) lines.push(bookingChange(after, from, to))
 
   const payments = compare(before.payments, after.payments)
-  for (const p of [...payments.added, ...payments.changed.map((c) => c.to)]) lines.push(paymentText(p))
-  for (const c of compare(before.charges, after.charges).added) lines.push(`${c.bookingId}: ${c.description}, ${money(c.amount)} added to the bill`)
+  for (const p of payments.added) lines.push(paymentText(p))
+  for (const { from, to } of payments.changed) lines.push(corrected(from, to) ? correctionText(paymentText(to), to.correction!) : paymentText(to))
+  const charges = compare(before.charges, after.charges)
+  for (const { from, to } of charges.changed)
+    if (corrected(from, to)) lines.push(correctionText(`${to.bookingId}: ${to.description}, ${money(to.amount)}`, to.correction!))
+  for (const c of charges.added) lines.push(`${c.bookingId}: ${c.description}, ${money(c.amount)} added to the bill`)
 
   // Names only. The numbers on an ID never go in here.
   const scans = compare(before.idDocuments, after.idDocuments)

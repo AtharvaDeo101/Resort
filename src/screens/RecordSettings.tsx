@@ -4,7 +4,7 @@ import { isShared } from '../cloud.ts'
 import { getState, hasOwnerPassword, isOwnerPassword, replaceAll, setOwnerPassword } from '../data.ts'
 import { deviceToday } from '../dates.ts'
 import { allImages, imageKeys, removeImages, saveImages } from '../idImages.ts'
-import { can, clearRecords } from '../rules.ts'
+import { can, clearRecords, keepInvoiceNumbers } from '../rules.ts'
 import { saveFile } from '../saveFile.ts'
 import type { Data, ScreenProps } from '../types.ts'
 import { Button, Card, ErrorNote, Field, Input } from '../ui.tsx'
@@ -117,7 +117,8 @@ function RestoreBackup() {
     } catch {
       return setError('Not restored. The scanned IDs could not be stored')
     }
-    if (!(await replaceAll({ ...found.data, settings: { ...settings, demoDate } }, 'All records replaced from a backup'))) return setError(whyNot())
+    const restored = keepInvoiceNumbers({ ...found.data, settings: { ...settings, demoDate } }, getState().data)
+    if (!(await replaceAll(restored, 'All records replaced from a backup'))) return setError(whyNot())
     await dropUnusedImages(getState().data).catch(() => {})
     setFound(undefined)
     setPassword('')
@@ -226,11 +227,12 @@ const word = 'CLEAR'
 
 function StartFresh({ data, role }: Props) {
   const [typed, setTyped] = useState('')
+  const [practice, setPractice] = useState(false)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    const result = clearRecords(data, role)
+    const result = clearRecords(data, role, practice)
     if (!result.ok) return setError(result.reason)
     if (!(await replaceAll(result.data, 'All records cleared'))) return setError(whyNot())
     await dropUnusedImages(result.data).catch(() => {})
@@ -245,6 +247,13 @@ function StartFresh({ data, role }: Props) {
           Removes every guest, booking, bill, scanned ID, repair, stock item and staff record. Rooms, prices and resort details stay. It
           cannot be undone, so save a backup first.
         </p>
+        <label className="flex min-h-11 items-center gap-2">
+          <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={practice} onChange={(e) => setPractice(e.target.checked)} />
+          <span>
+            All bills so far were only practice, so start invoice numbers at 0001.
+            <span className="block text-sm text-stone-600">Leave this off if any guest was given an invoice. The numbers then go on from the last one.</span>
+          </span>
+        </label>
         <Field label={`Type ${word} to confirm`}>
           <Input autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} />
         </Field>

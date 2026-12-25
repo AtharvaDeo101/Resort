@@ -15,6 +15,7 @@ import {
   type Bill,
   billFor,
   clockTime,
+  counts,
   groupOf,
   nightsBetween,
   numbersOf,
@@ -91,7 +92,7 @@ function Invoice({ data, bookings }: InvoiceProps) {
   const half = gst.length === 1 ? ` at ${gst[0].rate / 2}%` : ''
 
   const payments = data.payments
-    .filter((p) => bookings.some((x) => x.id === p.bookingId) && (p.kind === 'Received' || p.approval === 'Approved'))
+    .filter((p) => counts(p) && bookings.some((x) => x.id === p.bookingId) && (p.kind === 'Received' || p.approval === 'Approved'))
     .toSorted((x, y) => x.date.localeCompare(y.date))
 
   return (

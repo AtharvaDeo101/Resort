@@ -41,8 +41,9 @@ async function call<T>(name: string, args: object = {}): Promise<T> {
 
 export const loadChanges = (since: number) => call<Loaded>('load_changes', { p_since: since })
 
-export const sendChanges = (seen: number, changes: Change[], lines: string[], replace: boolean) =>
-  call<Loaded>('save_changes', { p_seen: seen, p_changes: changes, p_log: lines, p_replace: replace })
+/** With a note, these become all the records there are. Otherwise the database writes what was done by itself. */
+export const sendChanges = (seen: number, changes: Change[], replaceNote?: string) =>
+  call<Loaded>('save_changes', { p_seen: seen, p_changes: changes, p_replace: replaceNote !== undefined, p_note: replaceNote ?? '' })
 
 // ---------- Signing in ----------
 

@@ -7,6 +7,7 @@ import { roomBox } from '../roomLook.ts'
 import {
   billFor,
   can,
+  decideCorrection,
   decideRefund,
   expectedTonight,
   guestName,
@@ -23,6 +24,7 @@ import {
   shortDate,
   startCleaning,
   todaySummary,
+  type WaitingCorrection,
 } from '../rules.ts'
 import type { Booking, Data, Payment, PaymentMode, ScreenName } from '../types.ts'
 import { Button, Card, ErrorNote, Label, Page, RoomLabel } from '../ui.tsx'
@@ -110,6 +112,9 @@ export default function Home({ data, role, save, go }: ScreenProps) {
 
       {can(role, 'approve refunds') && s.refundsWaiting.length > 0 && (
         <Refunds {...{ data, role, save, go }} waiting={s.refundsWaiting} />
+      )}
+      {can(role, 'approve corrections') && s.correctionsWaiting.length > 0 && (
+        <Corrections {...{ data, role, save, go }} waiting={s.correctionsWaiting} />
       )}
 
       <div className="grid items-start gap-4 lg:grid-cols-[5fr_7fr]">
@@ -393,37 +398,72 @@ function Amount({ label, value }: { label: string; value: string }) {
 function Refunds({ data, role, save, go, waiting }: Omit<ScreenProps, 'params'> & { waiting: Payment[] }) {
   const action = useAction(save)
   return (
-    <section aria-label="Refunds waiting for you" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 shadow-box">
-      <ul className="divide-y divide-amber-200">
-        {waiting.map((p) => {
-          const booking = data.bookings.find((b) => b.id === p.bookingId)!
-          return (
-            <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-1">
-              <button
-                type="button"
-                className="flex min-h-11 flex-1 basis-60 flex-wrap items-center gap-x-3 text-left"
-                onClick={() => go('check-out', booking.id)}
-              >
-                <span>
-                  Refund waiting for you: <span className="font-medium text-stone-900 underline">{guestName(data, booking.guestId)}</span>,{' '}
-                  {booking.id}, {booking.status.toLowerCase()}
-                </span>
-                <span className="font-semibold tabular-nums">{money(p.amount)}</span>
-              </button>
-              <div className="flex gap-2">
-                <Button look="primary" onClick={() => action.run(decideRefund(data, p.id, true, role))}>
-                  Approve
-                </Button>
-                <Button look="danger" onClick={() => action.run(decideRefund(data, p.id, false, role))}>
-                  Reject
-                </Button>
-              </div>
-            </li>
-          )
-        })}
-      </ul>
-      <ErrorNote>{action.error}</ErrorNote>
+    <Decisions label="Refunds waiting for you" error={action.error}>
+      {waiting.map((p) => {
+        const booking = data.bookings.find((b) => b.id === p.bookingId)!
+        return (
+          <Decision
+            key={p.id}
+            amount={p.amount}
+            onOpen={() => go('check-out', booking.id)}
+            onDecide={(approve) => action.run(decideRefund(data, p.id, approve, role))}
+          >
+            Refund waiting for you: <span className="font-medium text-stone-900 underline">{guestName(data, booking.guestId)}</span>, {booking.id},{' '}
+            {booking.status.toLowerCase()}
+          </Decision>
+        )
+      })}
+    </Decisions>
+  )
+}
+
+function Corrections({ data, role, save, go, waiting }: Omit<ScreenProps, 'params'> & { waiting: WaitingCorrection[] }) {
+  const action = useAction(save)
+  return (
+    <Decisions label="Corrections waiting for you" error={action.error}>
+      {waiting.map((c) => {
+        const booking = data.bookings.find((b) => b.id === c.bookingId)!
+        return (
+          <Decision
+            key={c.kind + c.id}
+            amount={c.amount}
+            onOpen={() => go('check-out', booking.id)}
+            onDecide={(approve) => action.run(decideCorrection(data, c, approve, role))}
+          >
+            Cancel this entry? <span className="font-medium text-stone-900 underline">{guestName(data, booking.guestId)}</span>, {booking.id}: {c.what}.
+            Reason: {c.reason}
+          </Decision>
+        )
+      })}
+    </Decisions>
+  )
+}
+
+function Decisions({ label, error, children }: { label: string; error: string; children: ReactNode }) {
+  return (
+    <section aria-label={label} className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 shadow-box">
+      <ul className="divide-y divide-amber-200">{children}</ul>
+      <ErrorNote>{error}</ErrorNote>
     </section>
+  )
+}
+
+function Decision(props: { amount: number; onOpen: () => void; onDecide: (approve: boolean) => void; children: ReactNode }) {
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-1 py-1">
+      <button type="button" className="flex min-h-11 flex-1 basis-60 flex-wrap items-center gap-x-3 text-left" onClick={props.onOpen}>
+        <span className="min-w-0 wrap-anywhere">{props.children}</span>
+        <span className="font-semibold tabular-nums">{money(props.amount)}</span>
+      </button>
+      <div className="flex gap-2">
+        <Button look="primary" onClick={() => props.onDecide(true)}>
+          Approve
+        </Button>
+        <Button look="danger" onClick={() => props.onDecide(false)}>
+          Reject
+        </Button>
+      </div>
+    </li>
   )
 }
 

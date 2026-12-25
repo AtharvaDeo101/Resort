@@ -199,7 +199,7 @@ const saveShared = (next: Data, replaceNote?: string): Promise<boolean> =>
     if (!sending.length) return true
     setState({ ...state, error: '', saving: true })
     try {
-      take(await sendChanges(replace ? 0 : before!.revision!, sending, replace ? [replaceNote] : changes(before!, next), replace))
+      take(await sendChanges(replace ? 0 : before!.revision!, sending, replaceNote))
       setState({ ...state, saving: false })
       return true
     } catch (e) {
@@ -214,7 +214,7 @@ const saveShared = (next: Data, replaceNote?: string): Promise<boolean> =>
 /** The first records in a new database: this resort's rooms and prices, with made-up guests or none. */
 export function startShared(withSamples: boolean): Promise<boolean> {
   const data = sampleData(deviceToday())
-  const empty = clearRecords(data, 'Owner')
+  const empty = clearRecords(data, 'Owner', true)
   if (withSamples || !empty.ok) return replaceAll(data, 'Started with made-up guests')
   return replaceAll(empty.data, 'Started with no records')
 }
