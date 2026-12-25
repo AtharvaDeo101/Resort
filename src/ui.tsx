@@ -1,7 +1,8 @@
 // Shared look for every screen: buttons, fields, cards, labels and pop-ups.
 // Buttons and fields are at least 44 px high so they work on a phone.
 
-import { type ComponentProps, type ReactNode, useEffect, useRef } from 'react'
+import { type ComponentProps, type ReactNode, useContext, useEffect, useRef } from 'react'
+import { BesideTitle } from './besideTitle.ts'
 import type { RoomState, RoomStatus } from './rules.ts'
 
 const buttonStyles = {
@@ -84,9 +85,12 @@ export function Page(props: { title: string; aside?: ReactNode; wide?: boolean; 
   const { title, aside, wide, children } = props
   return (
     <div className={`mx-auto space-y-4 p-4 text-stone-800 ${wide ? 'max-w-7xl' : 'max-w-6xl'}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="border-l-4 border-secondary pl-3 text-2xl font-bold text-primary-dark">{title}</h1>
-        {aside}
+      <div className="flex items-center gap-3">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
+          <h1 className="border-l-4 border-secondary pl-3 text-2xl font-bold text-primary-dark">{title}</h1>
+          {aside}
+        </div>
+        {useContext(BesideTitle)}
       </div>
       {children}
     </div>

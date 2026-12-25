@@ -2,6 +2,7 @@ import { Check } from 'lucide-react'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import AICheckout from '@/components/kokonutui/ai-checkout.tsx'
 import scene from '../assets/resort.jpg'
+import RoomRings from '../RoomRings.tsx'
 import { loadDraft, saveDraft } from '../data.ts'
 import {
   badMobile,
@@ -229,15 +230,19 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
 
   return (
     <>
-      <div className="relative h-40 overflow-hidden bg-primary-dark md:h-74 xl:h-60">
-        {/* Starts just under the pinned bar, so the sign shows. A mirrored copy fills the strip behind the bar. */}
-        <div className="absolute inset-x-0 top-20 bottom-0 md:top-46 xl:top-32">
-          <img src={scene} alt="" className="absolute size-full -translate-y-full -scale-y-100 object-cover object-[35%_35%]" />
-          <img src={scene} alt="" className="absolute size-full object-cover object-[35%_35%]" />
+      <div className="relative h-40 md:h-74 xl:h-60">
+        {/* Taller than its title: it goes on behind the steps, down to the middle of the first box of the Guest step. */}
+        <div className="absolute inset-x-0 top-0 h-[26.25rem] overflow-hidden bg-primary-dark sm:h-[23.25rem] md:h-[30.75rem] lg:h-[28.25rem] xl:h-[24.75rem]">
+          {/* Starts just under the pinned bar, so the sign shows. A mirrored copy fills the strip behind the bar. */}
+          <div className="absolute inset-x-0 top-20 bottom-0 md:top-46 xl:top-32">
+            <img src={scene} alt="" className="absolute size-full -translate-y-full -scale-y-100 object-cover object-[35%_18%]" />
+            <img src={scene} alt="" className="absolute size-full object-cover object-[35%_18%]" />
+          </div>
+          <div className="absolute inset-0 bg-linear-to-r from-black/75 via-black/45 to-black/10" />
         </div>
-        <div className="absolute inset-0 bg-linear-to-r from-black/75 via-black/45 to-black/10" />
         <div className="relative mx-auto flex h-full max-w-7xl items-center px-4 pt-20 pb-6 text-white md:pt-46 xl:pt-32">
           <h1 className="text-2xl font-bold md:text-4xl">New booking</h1>
+          <RoomRings data={data} byTitle />
         </div>
       </div>
 
@@ -264,7 +269,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
             if (step === last) finish('calendar')
             else open(step + 1)
           }}
-          className={`grid items-start gap-4 ${step === 0 ? '' : 'lg:grid-cols-[minmax(0,1fr)_19rem]'}`}
+          className={`grid items-start gap-4 pt-6 ${step === 0 ? '' : 'lg:grid-cols-[minmax(0,1fr)_19rem]'}`}
         >
           <div className="min-w-0 space-y-4">
             <h2 ref={heading} tabIndex={-1} className="sr-only">

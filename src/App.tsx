@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { type FormEvent, useEffect, useState, useSyncExternalStore, type ComponentType } from 'react'
 import SmoothTab from '@/components/kokonutui/smooth-tab.tsx'
+import { BesideTitle } from './besideTitle.ts'
 import { getState, hasOwnerPassword, isOwnerPassword, loadRole, save, saveRole, search, subscribe } from './data.ts'
 import { isShared } from './cloud.ts'
 import { formatDate } from './dates.ts'
@@ -188,37 +189,38 @@ function Resort() {
 
       <div className="flex-1">
         <main className="min-w-0 flex-1">
-          {isMore ? (
-            <Page title="More">
-              <ul className="card divide-y divide-stone-200 py-0">
-                {allowed
-                  .filter((name) => !phoneBar.includes(name))
-                  .map((name) => (
-                    <li key={name}>
-                      <a href={link(name)} className="flex min-h-12 items-center">
-                        {screens[name].label}
-                      </a>
-                    </li>
-                  ))}
-              </ul>
-            </Page>
-          ) : (
-            // The key gives each address a fresh screen, so an old form never shows for a new link.
-            <Screen
-              key={hash}
-              data={data}
-              role={role}
-              params={params}
-              bookingId={params.booking}
-              go={go}
-              save={save}
-            />
-          )}
+          <BesideTitle value={<RoomRings data={data} byTitle />}>
+            {isMore ? (
+              <Page title="More">
+                <ul className="card divide-y divide-stone-200 py-0">
+                  {allowed
+                    .filter((name) => !phoneBar.includes(name))
+                    .map((name) => (
+                      <li key={name}>
+                        <a href={link(name)} className="flex min-h-12 items-center">
+                          {screens[name].label}
+                        </a>
+                      </li>
+                    ))}
+                </ul>
+              </Page>
+            ) : (
+              // The key gives each address a fresh screen, so an old form never shows for a new link.
+              <Screen
+                key={hash}
+                data={data}
+                role={role}
+                params={params}
+                bookingId={params.booking}
+                go={go}
+                save={save}
+              />
+            )}
+          </BesideTitle>
         </main>
       </div>
 
-      {/* New booking counts the rooms itself, and has its own buttons in that corner */}
-      {!overPhoto && <RoomRings data={data} />}
+      <RoomRings data={data} />
 
       {/* The extra space at the bottom clears the room rings, and the fixed menu on a phone */}
       <footer className="mt-8 border-t-4 border-secondary bg-primary-dark pb-36 text-white md:pb-20 print:hidden">

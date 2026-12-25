@@ -55,29 +55,35 @@ export default function Home({ data, role, save, go }: ScreenProps) {
   const lateOut = s.departures.filter((b) => b.checkOut < today).length
   const rooms = (status: RoomStatus) => () => go('rooms', { status })
 
+  // Beside the title on a wide screen, in a row of their own on a smaller one
+  const quickActions = (show: string) => (
+    <nav aria-label="Quick actions" className={`grid-cols-2 gap-2 sm:flex-wrap ${show}`}>
+      {actions.map(({ label, icon: Icon, to, details, main }) => (
+        <Button
+          key={label}
+          look={main ? 'primary' : 'secondary'}
+          className={`inline-flex items-center justify-center gap-2 ${main ? 'max-sm:col-span-2' : 'max-sm:px-2 max-sm:text-sm'}`}
+          onClick={() => go(to, details)}
+        >
+          <Icon aria-hidden className="size-4 shrink-0" />
+          {label}
+        </Button>
+      ))}
+    </nav>
+  )
+
   return (
     <Page
       wide
       title="Home"
       aside={
         <>
-          <span className="text-stone-600 lg:mr-auto lg:ml-2">{formatDate(today)}</span>
-          <nav aria-label="Quick actions" className="grid w-full grid-cols-2 gap-2 sm:flex sm:flex-wrap lg:w-auto">
-            {actions.map(({ label, icon: Icon, to, details, main }) => (
-              <Button
-                key={label}
-                look={main ? 'primary' : 'secondary'}
-                className={`inline-flex items-center justify-center gap-2 ${main ? 'max-sm:col-span-2' : 'max-sm:px-2 max-sm:text-sm'}`}
-                onClick={() => go(to, details)}
-              >
-                <Icon aria-hidden className="size-4 shrink-0" />
-                {label}
-              </Button>
-            ))}
-          </nav>
+          <span className="text-stone-600 sm:mr-auto sm:ml-2">{formatDate(today)}</span>
+          {quickActions('hidden min-[1360px]:flex')}
         </>
       }
     >
+      {quickActions('grid sm:max-[1360px]:flex min-[1360px]:hidden')}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
         <Stat label="Total rooms" value={s.units} note={having('Out of order') ? `${having('Out of order')} out of order` : ''} edge="border-t-primary" onOpen={() => go('rooms')} />
         <Stat label="Available" value={having('Available')} note="Ready to sell" edge="border-t-emerald-500" onOpen={rooms('Available')} />
