@@ -469,16 +469,14 @@ export function RoomStep(props: StepProps & { filters: Filters; setFilters: (nex
 
 export function ServicesStep({ data, form, change, beds }: StepProps) {
   const { extras, extraBedPrice, discountLimit } = data.settings
-  const groups = [
-    { title: 'Food and drink', list: extras.filter((e) => e.food) },
-    { title: 'Other services', list: extras.filter((e) => !e.food) },
-  ].filter((g) => g.list.length)
+  // Food and drink is added to the bill during the stay, not here
+  const services = extras.filter((e) => !e.food)
   return (
     <>
-      {groups.map(({ title, list }) => (
-        <Card key={title} title={title}>
+      {services.length > 0 && (
+        <Card title="Other services">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {list.map((e) => (
+            {services.map((e) => (
               <Field key={e.name} label={`${e.name}, ${money(e.price)} each`}>
                 <Select
                   options={upTo(0, 50)}
@@ -489,7 +487,7 @@ export function ServicesStep({ data, form, change, beds }: StepProps) {
             ))}
           </div>
         </Card>
-      ))}
+      )}
       <Card title="Extra bed" aside={`${money(extraBedPrice)} a night`}>
         <div className="flex flex-wrap gap-2">
           {form.unitIds.map((id) => (

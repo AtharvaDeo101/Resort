@@ -133,7 +133,8 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
     name: guest ? '' : form.name,
     details: { email, address, gstin, notes },
     discountPerNight: discount ?? 0,
-    extras: extras.map((extra) => ({ extra, quantity: form.quantities[extra.name] ?? 0 })),
+    // No food: a booking started before it was taken off this page may still hold some
+    extras: extras.filter((e) => !e.food).map((extra) => ({ extra, quantity: form.quantities[extra.name] ?? 0 })),
     advance: advance ? { amount: advance, mode: form.mode, reference: form.mode === 'Cash' ? '' : form.reference } : null,
   }
 
