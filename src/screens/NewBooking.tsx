@@ -1,441 +1,326 @@
-import { type FormEvent, Fragment, type ReactNode, useRef, useState } from 'react'
-import { BedDouble } from 'lucide-react'
+import { Check } from 'lucide-react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import AICheckout from '@/components/kokonutui/ai-checkout.tsx'
 import scene from '../assets/resort.jpg'
-import { createBooking, datesRefusal, guestByMobile, type NewBooking as Draft, nextBookingId, previewBill, unitRefusal } from '../newBooking.ts'
+import {
+  cleanMobile,
+  createStay,
+  datesRefusal,
+  guestsByMobile,
+  nextBookingId,
+  previewBill,
+  roomsRefusal,
+  splitStay,
+  type Stay,
+} from '../newBooking.ts'
+import { noFilters, photoOf } from '../roomLook.ts'
 import {
   addDays,
   type Bill,
+  checkGuestDetails,
   discountRefusal,
-  freeUnits,
+  findClash,
   money,
   occupant,
   parseRupees,
   roomRefusal,
-  type RoomState,
-  roomState,
   roomTypeOf,
   shortDate,
 } from '../rules.ts'
-import type { BookingSource, Data, Guest, MealPlan, PaymentMode, RoomType, ScreenProps, Unit } from '../types.ts'
-import { Button, Card, ErrorNote, Field, Input, RoomLabel, Select } from '../ui.tsx'
-import { DateRange, Occupancy } from '../StayPicker.tsx'
+import type { BookingSource, MealPlan, PaymentMode, ScreenProps } from '../types.ts'
+import { Button, Card, ErrorNote } from '../ui.tsx'
+import { DetailsStep, GuestStep, RoomStep, ServicesStep, SummaryStep } from './BookingSteps.tsx'
 import { useAction } from './props.ts'
 
-// A room type's photo is src/assets/rooms/<type id>.jpg: deluxe, executive, suite or family.
-const photos = import.meta.glob<string>('../assets/rooms/*.{jpg,jpeg,png,webp}', { eager: true, import: 'default' })
-const photoOf = (typeId: string) =>
-  Object.entries(photos).find(([path]) => path.split('/').at(-1)!.split('.')[0].toLowerCase() === typeId)?.[1]
-const roomStates: RoomState[] = ['Clean', 'Dirty', 'Occupied', 'Out of order']
-const noFilters = { types: [] as string[], states: [] as RoomState[], number: '' }
-type Filters = typeof noFilters
-const modes: PaymentMode[] = ['Cash', 'UPI', 'Card', 'Bank']
-const upTo = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => String(from + i))
+const steps = ['Guest', 'Booking details', 'Rooms', 'Services', 'Summary']
+const last = steps.length - 1
+
+const startForm = ({ data, params }: Pick<ScreenProps, 'data' | 'params'>) => {
+  const today = data.settings.demoDate
+  const checkIn = params.date >= today ? params.date : today
+  const guest = data.guests.find((g) => g.id === params.guest)
+  return {
+    mobile: guest?.mobile ?? '',
+    /** The saved guest that was picked. One match is picked by itself. */
+    guestId: guest?.id,
+    /** Someone new on a number that is already saved. */
+    isNew: false,
+    name: '',
+    email: '',
+    address: '',
+    gstin: '',
+    notes: '',
+    adults: 2,
+    children: 0,
+    checkIn,
+    checkOut: addDays(checkIn, 1),
+    rooms: 1,
+    source: 'Phone' as BookingSource,
+    mealPlan: 'Room only' as MealPlan,
+    unitIds: data.units.some((u) => u.id === params.unit) ? [params.unit] : ([] as string[]),
+    quantities: {} as Record<string, number>,
+    extraBeds: [] as string[],
+    discount: '',
+    requests: '',
+    advance: '',
+    mode: 'UPI' as PaymentMode,
+    reference: '',
+  }
+}
+export type BookingForm = ReturnType<typeof startForm>
 
 export default function NewBooking({ data, params, go, save }: ScreenProps) {
   const today = data.settings.demoDate
-  const { extras, extraBedPrice, discountLimit } = data.settings
+  const { extras, discountLimit } = data.settings
   const action = useAction(save)
-  const units = useRef<HTMLDivElement>(null)
-
-  const [form, setForm] = useState(() => {
-    const checkIn = params.date >= today ? params.date : today
-    return {
-      mobile: data.guests.find((g) => g.id === params.guest)?.mobile ?? '',
-      name: '',
-      source: 'Phone' as BookingSource,
-      checkIn,
-      checkOut: addDays(checkIn, 1),
-      adults: 2,
-      children: 0,
-      mealPlan: 'Room only' as MealPlan,
-      unitId: params.unit ?? '',
-      discount: '',
-      extraBed: false,
-      quantities: {} as Record<string, number>,
-      advance: '',
-      mode: 'UPI' as PaymentMode,
-      reference: '',
-    }
-  })
+  const [form, setForm] = useState(() => startForm({ data, params }))
+  // Kept here, so they are still set on coming back to the rooms
   const [filters, setFilters] = useState(noFilters)
-  const change = (next: Partial<typeof form>) => {
+  const [step, setStep] = useState(0)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const top = useRef<HTMLDivElement>(null)
+
+  const change = (next: Partial<BookingForm>) => {
     action.setError('')
-    setForm({ ...form, ...next })
+    setForm((now) => ({ ...now, ...next }))
   }
 
-  const guest = guestByMobile(data, form.mobile)
+  const mobile = cleanMobile(form.mobile)
+  const matches = /^\d{10}$/.test(mobile) ? guestsByMobile(data, mobile) : []
+  const guest = form.isNew ? undefined : (matches.find((g) => g.id === form.guestId) ?? (matches.length === 1 ? matches[0] : undefined))
+
   const discount = form.discount.trim() === '' ? 0 : parseRupees(form.discount)
   const advance = form.advance.trim() === '' ? 0 : parseRupees(form.advance)
-  const draft: Draft = {
+  const { email, address, gstin, notes } = form
+  const stay: Stay = {
     ...form,
+    guestId: guest?.id,
+    name: guest ? '' : form.name,
+    details: { email, address, gstin, notes },
     discountPerNight: discount ?? 0,
+    extraBeds: form.extraBeds.filter((id) => form.unitIds.includes(id)),
     extras: extras.map((extra) => ({ extra, quantity: form.quantities[extra.name] ?? 0 })),
     advance: advance ? { amount: advance, mode: form.mode, reference: form.mode === 'Cash' ? '' : form.reference } : null,
   }
 
+  const largest = Math.max(...data.roomTypes.map((t) => t.maxGuests))
+  const people = form.adults + form.children
   const badDates = datesRefusal(data, form.checkIn, form.checkOut)
-  const free = badDates ? [] : freeUnits(data, form.checkIn, form.checkOut, form.adults + form.children)
-  // Nothing ticked in a group means all of it
-  const shown = free.filter(
-    (u) =>
-      (filters.types.length === 0 || filters.types.includes(u.roomTypeId)) &&
-      (filters.states.length === 0 || filters.states.includes(roomState(data, u.id))) &&
-      u.id.includes(filters.number.trim().toUpperCase()),
-  )
-  const hiddenChoice = free.some((u) => u.id === form.unitId) && !shown.some((u) => u.id === form.unitId)
-  const badUnit = badDates ? null : unitRefusal(data, draft)
-  const bill = badDates || badUnit ? null : previewBill(data, draft)
-  const badDiscount =
-    discount === null
-      ? 'Enter the discount in rupees'
-      : bill && discountRefusal(bill.room / bill.nights, discount, discountLimit)
-  const largestUnit = Math.max(...data.roomTypes.map((t) => t.maxGuests))
+  const freeUntil = (checkOut: string) =>
+    form.unitIds.every((id) => data.units.some((u) => u.id === id) && !findClash(data, id, form.checkIn, checkOut))
+  const priced = !badDates && form.unitIds.length > 0 && freeUntil(form.checkOut)
+  const bills = priced ? splitStay(data, stay).map((room) => previewBill(data, room)) : []
 
-  const submit = (then: 'calendar' | 'check-in') => {
-    if (discount === null) return action.setError('Enter the discount in rupees')
-    if (advance === null) return action.setError('Enter the advance in rupees')
-    // Stop before saving: the guest in the room has to leave first. A dirty room can be cleaned at check-in.
-    if (then === 'check-in' && occupant(data, form.unitId)) return action.setError(roomRefusal(data, form.unitId)!)
-    const id = nextBookingId(data)
-    if (action.run(createBooking(data, draft))) go(then, id)
+  /** Why this step is not finished, or null when it is. */
+  const problem = (index: number): string | null => {
+    if (index === 0) {
+      if (!/^\d{10}$/.test(mobile)) return 'Enter a 10-digit mobile number'
+      if (guest) return null
+      if (matches.length && !form.isNew) return 'Choose which guest this is'
+      if (!form.name.trim()) return 'Enter the guest’s name'
+      const same = matches.find((g) => g.name.toLowerCase() === form.name.trim().toLowerCase())
+      if (same) return `${same.name} is already saved with this number. Choose the saved guest`
+      const checked = checkGuestDetails({ email, address, gstin })
+      return checked.ok ? null : checked.reason
+    }
+    if (index === 1) {
+      if (badDates) return badDates
+      if (form.adults < form.rooms) return 'Each room needs at least one adult'
+      const needed = Math.ceil(people / largest)
+      return form.rooms < needed ? `${people} guests need at least ${needed} rooms` : null
+    }
+    if (index === 2) return roomsRefusal(data, stay)
+    if (index === 3) {
+      if (discount === null) return 'Enter the discount in rupees'
+      for (const bill of bills) {
+        const refusal = discountRefusal(bill.room / bill.nights, discount, discountLimit)
+        if (refusal) return `Discount: ${refusal.toLowerCase()}`
+      }
+      return null
+    }
+    return advance === null ? 'Enter the advance in rupees' : null
   }
+  /** The first step before this one that still needs something. */
+  const stuckBefore = (index: number) => steps.findIndex((_, i) => i < index && problem(i) !== null)
+
+  const show = (index: number) => {
+    setStep(index)
+    action.setError('')
+  }
+  /** Back is always allowed. Forward stops at the first step that needs something, and says what. */
+  const open = (index: number) => {
+    const stuck = index > step ? stuckBefore(index) : -1
+    if (stuck === -1) return show(index)
+    setStep(stuck)
+    action.setError(problem(stuck)!)
+  }
+
+  const shownBefore = useRef(step)
+  useEffect(() => {
+    if (shownBefore.current === step) return
+    shownBefore.current = step
+    top.current?.scrollIntoView()
+    heading.current?.focus({ preventScroll: true })
+  }, [step])
+
+  const finish = (then: 'calendar' | 'check-in') => {
+    const stuck = steps.findIndex((_, i) => problem(i) !== null)
+    if (stuck !== -1) {
+      setStep(stuck)
+      return action.setError(problem(stuck)!)
+    }
+    // Stop before saving: the guest in the room has to leave first. A dirty room can be cleaned at check-in.
+    const taken = then === 'check-in' && form.unitIds.find((id) => occupant(data, id))
+    if (taken) return action.setError(roomRefusal(data, taken)!)
+    const id = nextBookingId(data)
+    if (action.run(createStay(data, stay))) go(then, id)
+  }
+
+  const shared = { data, form, change }
+  const price = bills.length > 0 && (
+    <Price
+      bills={bills}
+      stay={stay}
+      title={bills.length === 1 ? `${roomTypeOf(data, form.unitIds[0]).name} ${form.unitIds[0]}` : `${bills.length} rooms: ${form.unitIds.join(', ')}`}
+      photo={photoOf(roomTypeOf(data, form.unitIds[0]).id)}
+      canAdd={freeUntil(addDays(form.checkOut, 1))}
+      onNights={(nights) => change({ checkOut: addDays(form.checkIn, nights) })}
+    />
+  )
 
   return (
     <>
-      <div className="relative h-88 overflow-hidden bg-primary-dark shadow-2xl shadow-black/60 md:h-[620px]">
+      <div className="relative h-40 overflow-hidden bg-primary-dark md:h-74 xl:h-60">
         {/* Starts just under the pinned bar, so the sign shows. A mirrored copy fills the strip behind the bar. */}
         <div className="absolute inset-x-0 top-20 bottom-0 md:top-46 xl:top-32">
-          <img src={scene} alt="" className="absolute size-full -translate-y-full -scale-y-100 object-cover object-top md:object-[35%_0%]" />
-          <img src={scene} alt="" className="absolute size-full object-cover object-top md:object-[35%_0%]" />
+          <img src={scene} alt="" className="absolute size-full -translate-y-full -scale-y-100 object-cover object-[35%_35%]" />
+          <img src={scene} alt="" className="absolute size-full object-cover object-[35%_35%]" />
         </div>
-        <div className="absolute inset-x-0 top-0 h-20 bg-linear-to-b from-primary-dark from-20% to-transparent" />
-        <div className="absolute inset-0 bg-linear-to-r from-black/70 via-black/30 to-transparent" />
-        <div className="relative mx-auto flex h-full max-w-7xl flex-col justify-center px-4 pt-30 pb-8 text-white md:pt-32">
-          <h1 className="text-3xl font-bold md:text-5xl">New booking</h1>
-          <p className="mt-2 max-w-xl text-balance md:text-xl">Pick the dates and guests to see which units are free.</p>
+        <div className="absolute inset-0 bg-linear-to-r from-black/75 via-black/45 to-black/10" />
+        <div className="relative mx-auto flex h-full max-w-7xl items-center px-4 pt-20 pb-6 text-white md:pt-46 xl:pt-32">
+          <h1 className="text-2xl font-bold md:text-4xl">New booking</h1>
         </div>
       </div>
-      <div className="relative mx-auto -mt-8 max-w-7xl px-4">
-        <div className="grid gap-1 rounded-lg bg-primary p-1 shadow-lg md:grid-cols-[1fr_1fr_auto]">
-          <DateRange
-            today={today}
-            checkIn={form.checkIn}
-            checkOut={form.checkOut}
-            onChange={(checkIn, checkOut) => change({ checkIn, checkOut })}
-          />
-          <Occupancy adults={form.adults} kids={form.children} most={largestUnit} onChange={change} />
-          <button
-            type="button"
-            disabled={!!badDates}
-            className="min-h-14 rounded-md bg-secondary px-6 text-lg font-semibold text-primary-dark hover:bg-secondary-dark disabled:bg-stone-200 disabled:text-stone-600"
-            onClick={() => units.current?.scrollIntoView({ behavior: 'smooth' })}
-          >
-            {badDates ? 'Show free units' : `Show ${free.length} free`}
-          </button>
-        </div>
-        {/* An empty check-out only means the second date is still being picked */}
-        {form.checkOut && badDates && (
-          <div className="mt-3">
-            <ErrorNote>{badDates}</ErrorNote>
-          </div>
-        )}
-      </div>
-      <form
-        onSubmit={(e: FormEvent) => {
-          e.preventDefault()
-          submit('calendar')
-        }}
-        className="mx-auto grid max-w-7xl items-start gap-4 p-4 text-stone-800 md:grid-cols-[11rem_1fr] lg:grid-cols-[11rem_1fr_17rem]"
-      >
-        <FilterPanel data={data} free={free} filters={filters} onChange={setFilters} />
-        <div className="min-w-0 space-y-4">
-          <Card title="Guest">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Mobile *">
-                <Input
-                  required
-                  type="tel"
-                  autoComplete="off"
-                  value={form.mobile}
-                  onChange={(e) => change({ mobile: e.target.value })}
-                />
-              </Field>
-              <Field label="Name *">
-                <Input
-                  required
-                  autoComplete="off"
-                  readOnly={!!guest}
-                  value={guest?.name ?? form.name}
-                  onChange={(e) => change({ name: e.target.value })}
-                />
-              </Field>
-            </div>
-            {guest && <PastStays data={data} guest={guest} />}
-          </Card>
 
-          <div ref={units} className="scroll-mt-4">
-            <Card title="Unit" aside={badDates ? undefined : `${shown.length < free.length ? `${shown.length} of ` : ''}${free.length} free, state as of now`}>
-              {form.unitId && badUnit && (
-                <div className="mb-3">
-                  <ErrorNote>{badUnit}. Choose another unit</ErrorNote>
-                </div>
-              )}
-              {badDates && <p>Enter valid dates to see free units.</p>}
-              {!badDates && free.length === 0 && <p>No unit is free for these dates and this many guests.</p>}
-              {free.length > 0 && shown.length === 0 && <p>No free room matches these filters.</p>}
-              {hiddenChoice && (
-                <p className="mb-3 rounded-lg bg-primary-50 px-3 py-2 text-sm text-primary-dark">
-                  {form.unitId} is still chosen, but your filters are hiding it.
-                </p>
-              )}
-              <div className="space-y-4">
-                {data.roomTypes.map((type) => {
-                  const ofType = shown.filter((u) => u.roomTypeId === type.id)
-                  if (ofType.length === 0) return null
-                  const price = form.mealPlan === 'With breakfast' ? type.withBreakfastPrice : type.roomOnlyPrice
-                  const photo = photoOf(type.id)
-                  return (
-                    <fieldset key={type.id} className="min-w-0 rounded-2xl border border-stone-300 p-3">
-                      <legend className="sr-only">{type.name}</legend>
-                      <div className="grid gap-3 sm:grid-cols-[13rem_1fr]">
-                        <div className="self-start overflow-hidden rounded-xl border border-stone-200 shadow-sm">
-                          {photo ? (
-                            <img src={photo} alt={type.name} className="aspect-4/3 w-full object-cover" />
-                          ) : (
-                            <div className="flex aspect-4/3 flex-col items-center justify-center gap-1 bg-primary-50 text-sm text-primary">
-                              <BedDouble aria-hidden className="size-8" />
-                              Photo to come
-                            </div>
-                          )}
-                          <div className="space-y-1 p-3 text-sm text-stone-600">
-                            <h3 className="text-lg leading-tight font-bold text-primary-dark">{type.name}</h3>
-                            <p>{type.beds}</p>
-                            <p>
-                              Up to {type.maxGuests} guests · {free.filter((u) => u.roomTypeId === type.id).length} free
-                            </p>
-                            <p className="pt-1">
-                              <span className="text-lg font-bold text-stone-900">{money(price)}</span> per night
-                            </p>
-                          </div>
-                        </div>
-                        {/* Beside the card the list is as tall as the card and scrolls; on a phone it sits below */}
-                        <div className="relative">
-                          <div className="grid max-h-72 auto-rows-min grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-2 overflow-y-auto p-1 sm:absolute sm:inset-0 sm:max-h-none">
-                            {ofType.map((u) => (
-                              <label
-                                key={u.id}
-                                className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-stone-300 px-3 hover:bg-stone-50 has-checked:border-primary has-checked:bg-primary-50"
-                              >
-                                <input
-                                  type="radio"
-                                  name="unit"
-                                  className="size-4 accent-primary"
-                                  checked={form.unitId === u.id}
-                                  onChange={() => change({ unitId: u.id })}
-                                />
-                                <span className="mr-auto font-semibold">{u.id}</span>
-                                <span className="text-right">
-                                  <RoomLabel state={roomState(data, u.id)} />
-                                  {occupant(data, u.id) && (
-                                    <span className="block text-xs text-stone-600">
-                                      until {shortDate(occupant(data, u.id)!.checkOut)}
-                                    </span>
-                                  )}
-                                </span>
-                              </label>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-                    </fieldset>
-                  )
-                })}
-              </div>
-            </Card>
-          </div>
+      <div ref={top} className="relative mx-auto -mt-5 max-w-7xl scroll-mt-2 space-y-4 px-4 pb-4 text-stone-800">
+        <Steps step={step} reached={(i) => i <= step || stuckBefore(i) === -1} open={open} />
 
-          <Card title="Extras and discount">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {extras.map((e) => (
-                <Field key={e.name} label={`${e.name}, ${money(e.price)} each`}>
-                  <Select
-                    options={upTo(0, 20)}
-                    value={form.quantities[e.name] ?? 0}
-                    onChange={(ev) => change({ quantities: { ...form.quantities, [e.name]: Number(ev.target.value) } })}
-                  />
-                </Field>
-              ))}
-              <Field label="Discount per night (₹)">
-                <Input inputMode="decimal" value={form.discount} onChange={(e) => change({ discount: e.target.value })} />
-              </Field>
-            </div>
-            <label className="mt-3 flex min-h-11 items-center gap-3">
-              <input
-                type="checkbox"
-                className="size-5 accent-primary"
-                checked={form.extraBed}
-                onChange={(e) => change({ extraBed: e.target.checked })}
-              />
-              Extra bed, {money(extraBedPrice)} a night
-            </label>
-            <ErrorNote>{badDiscount}</ErrorNote>
-          </Card>
-        </div>
-
-        <div className="min-w-0 space-y-4 md:col-start-2 lg:sticky lg:col-start-3 lg:top-48 xl:top-38">
-          <Card title="Advance" aside="Optional">
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Amount (₹)">
-                <Input inputMode="decimal" value={form.advance} onChange={(e) => change({ advance: e.target.value })} />
-              </Field>
-              <Field label="Mode">
-                <Select options={modes} value={form.mode} onChange={(e) => change({ mode: e.target.value as PaymentMode })} />
-              </Field>
-            </div>
-            {form.mode !== 'Cash' && (
-              <div className="mt-3">
-                <Field label="Reference (optional)">
-                  <Input value={form.reference} onChange={(e) => change({ reference: e.target.value })} />
-                </Field>
-              </div>
-            )}
-          </Card>
-
-          <Card title="Price">
-            {bill ? (
-              <Price
-                bill={bill}
-                type={roomTypeOf(data, form.unitId)}
-                draft={draft}
-                canAdd={!unitRefusal(data, { ...draft, checkOut: addDays(form.checkOut, 1) })}
-                onNights={(nights) => change({ checkOut: addDays(form.checkIn, nights) })}
-              />
-            ) : (
-              <p>Choose a unit to see the price.</p>
-            )}
-            <div className="mt-4 space-y-2">
+        <form
+          noValidate
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault()
+            if (step === last) finish('calendar')
+            else open(step + 1)
+          }}
+          className={`grid items-start gap-4 ${step === 0 ? '' : 'lg:grid-cols-[minmax(0,1fr)_19rem]'}`}
+        >
+          <div className="min-w-0 space-y-4">
+            <h2 ref={heading} tabIndex={-1} className="sr-only">
+              {steps[step]}
+            </h2>
+            {step === 0 && <GuestStep {...shared} save={save} guest={guest} matches={matches} largest={largest} />}
+            {step === 1 && <DetailsStep {...shared} badDates={form.checkOut ? badDates : null} />}
+            {step === 2 && <RoomStep {...shared} filters={filters} setFilters={setFilters} />}
+            {step === 3 && <ServicesStep {...shared} />}
+            {step === last && <SummaryStep {...shared} guest={guest} stay={stay} bills={bills} edit={show} />}
+            {/* Stays in view beside a long list of rooms, above the menu on a phone */}
+            <div className="sticky bottom-[calc(3.75rem+env(safe-area-inset-bottom))] z-10 space-y-2 rounded-xl border border-stone-200 bg-white p-3 shadow-box md:bottom-3">
               <ErrorNote>{action.error}</ErrorNote>
-              <Button type="submit" look="primary" className="w-full">
-                Save booking
-              </Button>
-              {form.checkIn === today && (
-                <Button className="w-full" onClick={(e) => e.currentTarget.form!.reportValidity() && submit('check-in')}>
-                  Save and check in
+              <div className="flex flex-wrap items-center gap-2">
+                <Button disabled={step === 0} onClick={() => open(step - 1)}>
+                  Previous
                 </Button>
-              )}
+                <span className="mr-auto hidden px-2 text-sm text-stone-600 sm:block">
+                  {step === 2 && `${form.unitIds.length} of ${form.rooms} chosen${form.unitIds.length ? `: ${form.unitIds.join(', ')}` : ''}`}
+                </span>
+                {step === last && form.checkIn === today && <Button onClick={() => finish('check-in')}>Save and check in</Button>}
+                <Button type="submit" look="primary" className="ml-auto min-w-28 sm:ml-0">
+                  {step === last ? 'Save booking' : 'Next'}
+                </Button>
+              </div>
             </div>
-          </Card>
-        </div>
-      </form>
+          </div>
+          {step > 0 && (
+            <aside aria-label="Price" className={`min-w-0 lg:sticky lg:top-48 xl:top-38 ${step === last ? '' : 'hidden lg:block'}`}>
+              <Card title={step === last ? 'Price' : 'Price so far'}>{price || <p>Choose a room to see the price.</p>}</Card>
+            </aside>
+          )}
+        </form>
+      </div>
     </>
   )
 }
 
-function FilterPanel(props: { data: Data; free: Unit[]; filters: Filters; onChange: (next: Filters) => void }) {
-  const { data, free, filters, onChange } = props
-  // Folded on a phone, where it sits above the form
-  const [wide] = useState(() => matchMedia('(min-width: 48rem)').matches)
-  const toggle = <T,>(list: T[], item: T) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item])
-  const tick = (label: ReactNode, count: number, checked: boolean, onTick: () => void) => (
-    <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm md:min-h-9">
-      <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={checked} onChange={onTick} />
-      <span className="mr-auto">{label}</span>
-      <span className="text-stone-600 tabular-nums">{count}</span>
-    </label>
-  )
+function Steps({ step, reached, open }: { step: number; reached: (i: number) => boolean; open: (i: number) => void }) {
   return (
-    <details
-      open={wide}
-      className="min-w-0 rounded-xl border border-stone-200 bg-white shadow-box p-4 md:sticky md:top-48 xl:top-38"
-    >
-      <summary className="cursor-pointer font-semibold text-primary">Filters</summary>
-      <div className="mt-3 space-y-4">
-        <Field label="Room number">
-          <Input
-            type="search"
-            autoComplete="off"
-            value={filters.number}
-            onChange={(e) => onChange({ ...filters, number: e.target.value })}
-            // Enter here must not save the booking
-            onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()}
-          />
-        </Field>
-        <fieldset>
-          <legend className="text-sm font-semibold text-stone-900">Room type</legend>
-          {data.roomTypes.map((t) => (
-            <Fragment key={t.id}>
-              {tick(t.name, free.filter((u) => u.roomTypeId === t.id).length, filters.types.includes(t.id), () =>
-                onChange({ ...filters, types: toggle(filters.types, t.id) }),
-              )}
-            </Fragment>
-          ))}
-        </fieldset>
-        <fieldset>
-          <legend className="text-sm font-semibold text-stone-900">Room state</legend>
-          {roomStates.map((state) => (
-            <Fragment key={state}>
-              {tick(
-                <RoomLabel state={state} />,
-                free.filter((u) => roomState(data, u.id) === state).length,
-                filters.states.includes(state),
-                () => onChange({ ...filters, states: toggle(filters.states, state) }),
-              )}
-            </Fragment>
-          ))}
-        </fieldset>
-        <Button className="w-full" onClick={() => onChange(noFilters)}>
-          Clear filters
-        </Button>
-      </div>
-    </details>
-  )
-}
-
-function PastStays({ data, guest }: { data: Data; guest: Guest }) {
-  const own = data.bookings
-    .filter((b) => b.guestId === guest.id && b.status !== 'Cancelled')
-    .toSorted((a, b) => b.checkIn.localeCompare(a.checkIn))
-  return (
-    <div className="mt-3 rounded-lg bg-primary-50 px-3 py-2 text-sm text-primary-dark">
-      <p className="font-medium">Returning guest{guest.notes && `: ${guest.notes}`}</p>
-      <ul>
-        {own.map((b) => (
-          <li key={b.id}>
-            {shortDate(b.checkIn)} to {shortDate(b.checkOut)}, {roomTypeOf(data, b.unitId).name} {b.unitId},{' '}
-            {b.status.toLowerCase()}
+    <nav aria-label="Booking steps" className="rounded-xl border border-stone-200 bg-white p-2 shadow-box">
+      <ol className="grid grid-cols-5 gap-1">
+        {steps.map((name, i) => (
+          <li key={name}>
+            <button
+              type="button"
+              aria-current={i === step ? 'step' : undefined}
+              disabled={!reached(i)}
+              onClick={() => open(i)}
+              className="group flex min-h-12 w-full flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-center enabled:hover:bg-stone-100 disabled:cursor-not-allowed aria-[current=step]:bg-primary-50 md:flex-row md:gap-2"
+            >
+              <span
+                className={`grid size-7 shrink-0 place-items-center rounded-full text-sm font-semibold ${
+                  i === step ? 'bg-primary text-white' : i < step ? 'bg-primary-100 text-primary-dark' : 'bg-stone-200 text-stone-700'
+                }`}
+              >
+                {i < step ? <Check aria-hidden className="size-4" /> : i + 1}
+              </span>
+              <span className="text-xs leading-tight group-aria-[current=step]:font-semibold group-aria-[current=step]:text-primary-dark max-sm:sr-only md:text-sm">
+                {name}
+              </span>
+            </button>
           </li>
         ))}
-      </ul>
-    </div>
+      </ol>
+      <p className="px-1 pt-1 text-center text-sm text-stone-600 sm:hidden">
+        Step {step + 1} of {steps.length}: {steps[step]}
+      </p>
+    </nav>
   )
 }
 
-type PriceProps = { bill: Bill; type: RoomType; draft: Draft; canAdd: boolean; onNights: (nights: number) => void }
+type PriceProps = {
+  bills: Bill[]
+  stay: Stay
+  title: string
+  photo?: string
+  canAdd: boolean
+  onNights: (nights: number) => void
+}
 
-function Price({ bill, type, draft, canAdd, onNights }: PriceProps) {
+/** Every room's bill added up, so the total is exactly what the saved bills come to. */
+function Price({ bills, stay, title, photo, canAdd, onNights }: PriceProps) {
+  const add = (pick: (b: Bill) => number) => bills.reduce((n, b) => n + pick(b), 0)
   const line = (label: string, amount: number) => ({ label, value: money(amount), amount })
   const used = (lines: ReturnType<typeof line>[]) => lines.filter((l) => l.amount !== 0)
+  const received = add((b) => b.received)
+  const rates = [...new Set(bills.map((b) => b.roomGstRate))].toSorted((a, b) => a - b)
   return (
     <AICheckout
-      title={`${type.name} ${draft.unitId}`}
-      subtitle={`${shortDate(draft.checkIn)} to ${shortDate(draft.checkOut)}, ${money(bill.room / bill.nights)} a night`}
-      photo={photoOf(type.id)}
-      nights={bill.nights}
+      title={title}
+      subtitle={`${shortDate(stay.checkIn)} to ${shortDate(stay.checkOut)}, ${stay.mealPlan.toLowerCase()}`}
+      photo={photo}
+      nights={bills[0].nights}
       canAdd={canAdd}
       onNights={onNights}
       lines={used([
-        line('Room', bill.room),
-        line('Discount', -bill.discount),
-        line('Extra bed', bill.extraBed),
-        ...bill.extras.map((e) => line(e.description, e.amount)),
-        line('CGST', bill.cgst),
-        line('SGST', bill.sgst),
-        line('Rounding', bill.rounding),
+        line(bills.length === 1 ? 'Room' : 'Rooms', add((b) => b.room)),
+        line('Discount', -add((b) => b.discount)),
+        line('Extra bed', add((b) => b.extraBed)),
+        ...bills.flatMap((b) => b.extras.map((e) => line(e.description, e.amount))),
+        line('CGST', add((b) => b.cgst)),
+        line('SGST', add((b) => b.sgst)),
+        line('Rounding', add((b) => b.rounding)),
       ])}
-      total={money(bill.total)}
-      after={bill.received ? [line(`${draft.advance!.mode} advance`, -bill.received), line('Balance', bill.balance)] : []}
-      note={`Room GST is ${bill.roomGstRate}% at this price per night.`}
+      total={money(add((b) => b.total))}
+      after={received ? [line(`${stay.advance!.mode} advance`, -received), line('Balance', add((b) => b.balance))] : []}
+      note={`Room GST is ${rates.join('% and ')}% at ${bills.length === 1 ? 'this price' : 'these prices'} per night.`}
     />
   )
 }

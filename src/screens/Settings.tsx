@@ -1,19 +1,43 @@
 import { type FormEvent, useState } from 'react'
-import { addUnit, can, parseRupees, removeUnit, saveSettings } from '../rules.ts'
+import { can, parseRupees, resortGstin, saveSettings } from '../rules.ts'
 import type { Data, Paise } from '../types.ts'
 import { Button, Card, ErrorNote, Field, Input, OwnerOnly, Page, Select } from '../ui.tsx'
+import RoomSettings from './RoomSettings.tsx'
+import ScannerSettings from './ScannerSettings.tsx'
 import { type ScreenProps, useAction } from './props.ts'
 
+const tabs = ['Room settings', 'Resort, prices and GST', 'ID scanning'] as const
+
 export default function Settings(props: ScreenProps) {
+  const [tab, setTab] = useState<(typeof tabs)[number]>(tabs[0])
   const [saved, setSaved] = useState(false)
   if (!can(props.role, 'settings')) return <OwnerOnly title="Settings" />
   const { settings, roomTypes } = props.data
-  // Start the form again when the saved values change, for example after Reset. The date is not on the form.
-  const key = JSON.stringify([{ ...settings, demoDate: '' }, roomTypes])
+  // Start the form again when the saved values change, for example after Reset. The date and the scan switches are not on the form.
+  const key = JSON.stringify([{ ...settings, demoDate: '', twoSidedIds: [] }, roomTypes])
   return (
     <Page title="Settings">
-      <SettingsForm key={key} {...props} saved={saved} setSaved={setSaved} />
-      <Units {...props} />
+      <div role="group" aria-label="Settings to show" className="flex flex-wrap gap-2">
+        {tabs.map((name) => (
+          <button
+            key={name}
+            type="button"
+            aria-pressed={tab === name}
+            onClick={() => setTab(name)}
+            className="min-h-11 rounded-lg border border-stone-300 bg-white px-4 font-medium hover:bg-stone-100 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-white"
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      {/* Hidden, not removed, so prices being typed are still there on coming back */}
+      <div hidden={tab !== tabs[0]}>
+        <RoomSettings {...props} />
+      </div>
+      <div hidden={tab !== tabs[1]}>
+        <SettingsForm key={key} {...props} saved={saved} setSaved={setSaved} />
+      </div>
+      {tab === tabs[2] && <ScannerSettings {...props} />}
     </Page>
   )
 }
@@ -25,12 +49,16 @@ const amount = (text: string) => parseRupees(text) ?? NaN
 
 const toText = ({ settings: s, roomTypes }: Data) => ({
   resortName: s.resortName,
+  checkInTime: s.checkInTime ?? '',
+  checkOutTime: s.checkOutTime ?? '',
+  website: s.website ?? '',
+  gstin: resortGstin(s),
   roomGstLow: String(s.roomGstLow),
   roomGstHigh: String(s.roomGstHigh),
   roomGstLimit: rupees(s.roomGstLimit),
   discountLimit: String(s.discountLimit),
   extraBedPrice: rupees(s.extraBedPrice),
-  extras: s.extras.map((e) => ({ name: e.name, price: rupees(e.price), gstRate: String(e.gstRate) })),
+  extras: s.extras.map((e) => ({ name: e.name, price: rupees(e.price), gstRate: String(e.gstRate), food: !!e.food })),
   types: roomTypes.map((t) => ({
     id: t.id,
     name: t.name,
@@ -39,6 +67,8 @@ const toText = ({ settings: s, roomTypes }: Data) => ({
     maxGuests: String(t.maxGuests),
   })),
 })
+
+const kinds = ['Food and drink', 'Other service']
 
 type Form = ReturnType<typeof toText>
 type FormProps = ScreenProps & { saved: boolean; setSaved: (saved: boolean) => void }
@@ -61,12 +91,16 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
     const settings = {
       ...data.settings,
       resortName: form.resortName,
+      checkInTime: form.checkInTime || undefined,
+      checkOutTime: form.checkOutTime || undefined,
+      website: form.website,
+      gstin: form.gstin,
       roomGstLow: wholeNumber(form.roomGstLow),
       roomGstHigh: wholeNumber(form.roomGstHigh),
       roomGstLimit: amount(form.roomGstLimit),
       discountLimit: wholeNumber(form.discountLimit),
       extraBedPrice: amount(form.extraBedPrice),
-      extras: form.extras.map((x) => ({ name: x.name, price: amount(x.price), gstRate: wholeNumber(x.gstRate) })),
+      extras: form.extras.map((x) => ({ name: x.name, price: amount(x.price), gstRate: wholeNumber(x.gstRate), ...(x.food ? { food: true as const } : {}) })),
     }
     const roomTypes = form.types.map((t, i) => ({
       ...data.roomTypes[i],
@@ -85,6 +119,21 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
         <Field label="Resort name">
           <Input value={form.resortName} onChange={(e) => change({ resortName: e.target.value })} />
         </Field>
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Check-in after">
+            <Input type="time" value={form.checkInTime} onChange={(e) => change({ checkInTime: e.target.value })} />
+          </Field>
+          <Field label="Check-out before">
+            <Input type="time" value={form.checkOutTime} onChange={(e) => change({ checkOutTime: e.target.value })} />
+          </Field>
+          <Field label="Website">
+            <Input value={form.website} onChange={(e) => change({ website: e.target.value })} />
+          </Field>
+          <Field label="Resort GST No.">
+            <Input autoCapitalize="characters" value={form.gstin} onChange={(e) => change({ gstin: e.target.value })} />
+          </Field>
+        </div>
+        <p className="mt-3 text-sm text-stone-600">These four are printed on invoices. A blank time or website is not printed.</p>
       </Card>
 
       <Card title="Prices per night, before GST">
@@ -134,21 +183,42 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
         </p>
       </Card>
 
-      <Card title="Extras">
+      <Card title="Additional services">
         <div className="space-y-4">
           {form.extras.map((x, i) => (
-            <fieldset key={x.name}>
-              <legend className="mb-1 font-medium text-stone-900">{x.name}</legend>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <fieldset key={i}>
+              <legend className="sr-only">{x.name || 'New service'}</legend>
+              <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-[2fr_1.5fr_1fr_1fr_auto]">
+                <Field label="Service">
+                  <Input value={x.name} onChange={(e) => changeExtra(i, { name: e.target.value })} />
+                </Field>
+                <Field label="Kind">
+                  <Select
+                    options={kinds}
+                    value={x.food ? kinds[0] : kinds[1]}
+                    onChange={(e) => changeExtra(i, { food: e.target.value === kinds[0] })}
+                  />
+                </Field>
                 <Field label="Price (₹)">
                   <Input inputMode="decimal" value={x.price} onChange={(e) => changeExtra(i, { price: e.target.value })} />
                 </Field>
                 <Field label="GST (%)">
                   <Input inputMode="numeric" value={x.gstRate} onChange={(e) => changeExtra(i, { gstRate: e.target.value })} />
                 </Field>
+                <Button
+                  look="danger"
+                  aria-label={`Remove ${x.name || 'this service'}`}
+                  onClick={() => change({ extras: form.extras.filter((_, n) => n !== i) })}
+                >
+                  Remove
+                </Button>
               </div>
             </fieldset>
           ))}
+          <Button onClick={() => change({ extras: [...form.extras, { name: '', price: '', gstRate: '18', food: false }] })}>
+            Add a service
+          </Button>
+          <p className="text-sm text-stone-600">Bills that already have a service keep it, at the price charged then.</p>
         </div>
       </Card>
 
@@ -160,54 +230,5 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
         <span role="status">{saved && 'Saved'}</span>
       </div>
     </form>
-  )
-}
-
-function Units({ data, role, save }: ScreenProps) {
-  const action = useAction(save)
-  const [unitId, setUnitId] = useState('')
-  const [typeName, setTypeName] = useState(data.roomTypes[0].name)
-  const add = (e: FormEvent) => {
-    e.preventDefault()
-    const type = data.roomTypes.find((t) => t.name === typeName)
-    if (action.run(addUnit(data, unitId, type?.id ?? '', role))) setUnitId('')
-  }
-  return (
-    <Card title="Units" aside={data.units.length}>
-      <div className="space-y-4">
-        {data.roomTypes.map((type) => (
-          <div key={type.id}>
-            <h3 className="mb-1 font-medium text-stone-900">{type.name}</h3>
-            <ul className="flex flex-wrap gap-2">
-              {data.units
-                .filter((u) => u.roomTypeId === type.id)
-                .map((u) => (
-                  <li key={u.id} className="flex items-center rounded-lg border border-stone-300 pl-3">
-                    {u.id}
-                    <button
-                      type="button"
-                      aria-label={`Remove ${u.id}`}
-                      className="min-h-11 min-w-11 text-lg text-stone-600 hover:text-red-700"
-                      onClick={() => action.run(removeUnit(data, u.id, role))}
-                    >
-                      ×
-                    </button>
-                  </li>
-                ))}
-            </ul>
-          </div>
-        ))}
-        <ErrorNote>{action.error}</ErrorNote>
-        <form onSubmit={add} className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3">
-          <Field label="New unit number">
-            <Input value={unitId} onChange={(e) => setUnitId(e.target.value)} />
-          </Field>
-          <Field label="Room type">
-            <Select options={data.roomTypes.map((t) => t.name)} value={typeName} onChange={(e) => setTypeName(e.target.value)} />
-          </Field>
-          <Button type="submit">Add unit</Button>
-        </form>
-      </div>
-    </Card>
   )
 }

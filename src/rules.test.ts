@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  amountInWords,
   addCharge,
   addDays,
   addPayment,
@@ -19,6 +20,7 @@ import {
   extraLines,
   findClash,
   clashReason,
+  clockTime,
   freeUnits,
   leaveEarly,
   markAttendance,
@@ -34,9 +36,24 @@ import {
   removeUnit,
   requestRefund,
   type Result,
+  removeSpec,
+  removeIdDocument,
+  requiredSides,
+  saveIdDocument,
+  setTwoSided,
+  roomRefusal,
   roomState,
+  roomStatus,
+  roomStatuses,
+  saveInvoiceDetails,
   saveSettings,
+  saveSpec,
   saveStaff,
+  saveUnit,
+  setSpecRooms,
+  specsOf,
+  startCleaning,
+  statusForStay,
   statusRefusal,
   stockLeft,
   todaySummary,
@@ -511,6 +528,32 @@ test('settings refuse bad values; a price change leaves saved bookings alone', (
   assert.equal(ok(removeUnit(d, 'E8', 'Owner')).units.length, 94)
 })
 
+test('invoice details: address, email and GSTIN are optional, checked, and kept for one guest only', () => {
+  const d = fresh()
+  const { guestId } = unpaidDeparture(d)
+  const guest = (data: Data) => data.guests.find((g) => g.id === guestId)
+  const saved = ok(saveInvoiceDetails(d, guestId, { address: ' 1 Test Road,\n Pune ', email: ' a@example.com ', gstin: '27aaaaa0000a1z5' }))
+  assert.equal(guest(saved)?.address, '1 Test Road, Pune')
+  assert.equal(guest(saved)?.email, 'a@example.com')
+  assert.equal(guest(saved)?.gstin, '27AAAAA0000A1Z5')
+  assert.equal(saved.guests.filter((g) => g.gstin).length, 1)
+  assert.equal(guest(ok(saveInvoiceDetails(saved, guestId, { address: '', email: '', gstin: '' })))?.gstin, undefined)
+  refused(saveInvoiceDetails(d, guestId, { address: '', email: 'a@b', gstin: '' }), /email/)
+  refused(saveInvoiceDetails(d, guestId, { address: '', email: '', gstin: '27AAAAA0000A1Z' }), /GSTIN/)
+})
+
+test('the resort’s times, website and GSTIN can be blank, and times are shown as staff say them', () => {
+  const d = fresh()
+  const withTime = (checkInTime?: string) => saveSettings(d, { ...d.settings, checkInTime }, d.roomTypes, 'Owner')
+  ok(withTime(undefined))
+  assert.equal(ok(withTime('13:00')).settings.checkInTime, '13:00')
+  refused(withTime('25:00'), /times/)
+  refused(saveSettings(d, { ...d.settings, gstin: '27AAAAA' }, d.roomTypes, 'Owner'), /GSTIN/)
+  const resort = ok(saveSettings(d, { ...d.settings, gstin: '27aaaaa0000a1z5', website: ' ' }, d.roomTypes, 'Owner')).settings
+  assert.deepEqual([resort.gstin, resort.website], ['27AAAAA0000A1Z5', undefined])
+  assert.deepEqual(['13:00', '10:30', '00:00', '12:00'].map(clockTime), ['1 PM', '10:30 AM', '12 AM', '12 PM'])
+})
+
 test('rules never edit the data they are given', () => {
   const d = fresh()
   const { id } = unpaidDeparture(d)
@@ -526,4 +569,133 @@ test('money is read and shown in rupees', () => {
   assert.equal(money(-1050), '-₹10.50')
   assert.equal(parseRupees('20,768.5'), 2076850)
   for (const bad of ['', '-5', '1.234', 'abc', '1e3']) assert.equal(parseRupees(bad), null)
+})
+
+// ---------- Room specifications, cleaning and Home ----------
+
+const owner = 'Owner' as const
+const spec = (d: Data, name: string) => d.roomSpecs.find((s) => s.name === name)!
+
+test('the owner adds, renames, gives to rooms and deletes specifications', () => {
+  let d = sampleData('2026-12-23')
+  d = ok(saveSpec(d, { id: '', name: '  Bath  tub ' }, owner))
+  assert.equal(d.roomSpecs.at(-1)!.name, 'Bath tub')
+  d = ok(setSpecRooms(d, d.roomSpecs.at(-1)!.id, ['107', '102'], owner))
+  d = ok(saveUnit(d, '107', { roomTypeId: 'deluxe', specIds: [d.roomSpecs.at(-1)!.id, spec(d, 'Pool View').id, 'gone'] }, owner))
+  assert.deepEqual([specsOf(d, '107'), specsOf(d, '102')], [['Pool View', 'Bath tub'], ['Bath tub']])
+  d = ok(saveSpec(d, { ...spec(d, 'Bath tub'), name: 'Bathtub' }, owner))
+  assert.deepEqual(specsOf(d, '102'), ['Bathtub'])
+  assert.deepEqual(specsOf(ok(markRoom(d, '107', false)), '107'), ['Pool View', 'Bathtub'])
+  d = ok(removeSpec(d, spec(d, 'Bathtub').id, owner))
+  assert.deepEqual([specsOf(d, '107'), specsOf(d, '102')], [['Pool View'], []])
+  const why = (r: Result) => (r.ok ? assert.fail('should be refused') : r.reason)
+  assert.match(why(saveSpec(d, { id: '', name: 'pool view' }, owner)), /already in the list/)
+  assert.match(why(saveSpec(d, { id: '', name: ' ' }, owner)), /Enter the spec/)
+  for (const r of [
+    saveSpec(d, { id: '', name: 'Sofa' }, 'Receptionist'),
+    removeSpec(d, 'x1', 'Receptionist'),
+    setSpecRooms(d, 'x1', [], 'Receptionist'),
+    saveUnit(d, '101', { roomTypeId: 'deluxe', specIds: [] }, 'Receptionist'),
+  ])
+    assert.match(why(r), /Only the owner/)
+  // F3 is booked for 6, and a deluxe room holds 4
+  assert.match(why(saveUnit(d, 'F3', { roomTypeId: 'deluxe', specIds: [] }, owner)), /6 guests in F3, but Deluxe Room holds 4/)
+})
+
+test('a dirty room can be put under cleaning, and only then marked clean or left', () => {
+  const d = sampleData('2026-12-23')
+  const busy = ok(startCleaning(d, '204'))
+  assert.equal(roomState(busy, '204'), 'Cleaning')
+  assert.match(roomRefusal(busy, '204')!, /being cleaned/)
+  assert.equal(roomState(ok(markRoom(busy, '204', true)), '204'), 'Clean')
+  assert.equal(roomState(ok(markRoom(busy, '204', false)), '204'), 'Dirty')
+  assert.equal(startCleaning(d, '101').ok, false)
+  assert.equal(startCleaning(busy, '204').ok, false)
+})
+
+test('every room has one status on Home, hand counted, and the counts add up', () => {
+  const d = ok(startCleaning(sampleData('2026-12-23'), '106'))
+  const count = Object.fromEntries(roomStatuses.map((s) => [s, d.units.filter((u) => roomStatus(d, u.id) === s).length]))
+  // Arrivals: 204 is dirty and E5 still occupied, so only 104 and F2 are ready and booked
+  assert.deepEqual(count, { Available: 82, Booked: 2, Occupied: 8, Dirty: 1, Cleaning: 1, 'Out of order': 1 })
+  const s = todaySummary(d)
+  assert.deepEqual([s.arrivals.length, s.arrived, s.departures.length, s.left], [4, 1, 2, 1])
+  assert.equal(s.guests, 23) // 2 + 1 + 2 + 4 + 6 + 3 + 2 + 3
+})
+
+test('a room is described for the dates asked, not only for now', () => {
+  const d = sampleData('2026-12-23')
+  const on = (unit: string, from: number, to: number) => statusForStay(d, unit, addDays('2026-12-23', from), addDays('2026-12-23', to))
+  assert.equal(on('204', 0, 1), 'Booked')
+  assert.equal(on('106', 0, 1), 'Dirty')
+  assert.equal(on('106', 1, 2), 'Available')
+  assert.equal(on('102', 1, 2), 'Occupied')
+  assert.equal(on('102', 2, 3), 'Available')
+  assert.equal(on('206', 1, 2), 'Out of order')
+})
+
+test('services need a name, once each', () => {
+  const d = sampleData('2026-12-23')
+  const named = (name: string) =>
+    saveSettings(d, { ...d.settings, extras: [...d.settings.extras, { name, price: 10000, gstRate: 5 }] }, d.roomTypes, owner)
+  assert.equal(ok(named(' Spa ')).settings.extras.at(-1)!.name, 'Spa')
+  assert.equal(named(' ').ok, false)
+  assert.equal(named('dinner').ok, false)
+})
+
+test('a total is written in words the Indian way', () => {
+  const cases: [number, string][] = [
+    [0, 'zero'],
+    [20768, 'twenty thousand seven hundred sixty-eight'],
+    [115000, 'one lakh fifteen thousand'],
+    [30000019, 'three crore nineteen'],
+    [5140, 'five thousand one hundred forty'],
+  ]
+  for (const [amount, text] of cases) assert.equal(amountInWords(rs(amount)), `Rupees ${text} only`)
+})
+
+// ---------- Scanned IDs ----------
+
+const page = (side: 'front' | 'back') => ({ side, imageKey: `k-${side}` })
+const scanned = (d: Data, change: Partial<Parameters<typeof saveIdDocument>[1]> = {}) =>
+  saveIdDocument(d, { bookingId: dirtyArrival(d).id, adult: 1, name: ' Test Name ', idType: 'Aadhaar', pages: [page('front'), page('back')], ...change })
+
+test('both sides are one record under the right booking, guest and kind of ID', () => {
+  const d = fresh()
+  const saved = ok(scanned(d, { pages: [page('back'), page('front')] }))
+  const { pages, ...doc } = saved.idDocuments[0]
+  assert.deepEqual(doc, { id: 'd1', bookingId: dirtyArrival(d).id, guestId: 'g24', adult: 1, name: 'Test Name', idType: 'Aadhaar', date: today })
+  assert.deepEqual(pages.map((p) => p.side), ['front', 'back'])
+  assert.deepEqual(ok(removeIdDocument(saved, 'd1')), d)
+})
+
+test('the owner decides which IDs need both sides, one kind at a time', () => {
+  const d = fresh()
+  assert.deepEqual(requiredSides(d.settings, 'Aadhaar'), ['front', 'back'])
+  refused(scanned(d, { pages: [page('front')] }), /Back Side/)
+  refused(scanned(d, { pages: [page('back')] }), /Front Side/)
+  // PAN starts OFF: the front alone is enough, and a second side is refused
+  assert.equal(ok(scanned(d, { idType: 'PAN card', pages: [page('front')] })).idDocuments.length, 1)
+  refused(scanned(d, { idType: 'PAN card' }), /front only/)
+  const on = ok(setTwoSided(d, 'PAN card', true, 'Owner'))
+  assert.deepEqual(on.settings.twoSidedIds, ['Aadhaar', 'PAN card'])
+  refused(scanned(on, { idType: 'PAN card', pages: [page('front')] }), /Back Side/)
+  assert.deepEqual(ok(setTwoSided(on, 'Aadhaar', false, 'Owner')).settings.twoSidedIds, ['PAN card'])
+  refused(setTwoSided(d, 'PAN card', true, 'Receptionist'), /Only the owner/)
+})
+
+test('a scan is refused for a closed booking, an adult who is not there, or no name', () => {
+  const d = fresh()
+  refused(scanned(d, { bookingId: find(d, (b) => b.status === 'Checked-out').id }), /cannot be added/)
+  refused(scanned(d, { adult: 2 }), /which adult/)
+  refused(scanned(d, { name: ' ' }), /name/)
+})
+
+test('check-in takes the letter at the end of a PAN, and only there', () => {
+  const d = ok(markRoom(fresh(), '204', true))
+  const [a, b] = ids(2)
+  const pan = ok(checkIn(d, dirtyArrival(d).id, [a, { ...b, idType: 'PAN card', last4: '234f' }]))
+  assert.equal(pan.guestIds.at(-1)!.last4, '234F')
+  refused(checkIn(d, dirtyArrival(d).id, [a, { ...b, idType: 'PAN card' }]), /PAN/)
+  refused(checkIn(d, dirtyArrival(d).id, [a, { ...b, last4: '234F' }]), /4 digits/)
 })

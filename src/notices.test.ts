@@ -7,7 +7,7 @@ import { sampleData } from './sample.ts'
 const data = sampleData('2026-12-23')
 const find = (kind: string, d = data, role: 'Owner' | 'Receptionist' = 'Owner') => todayNotices(d, role).find((n) => n.kind === kind)
 
-test('the notices carry the same numbers as the Today screen', () => {
+test('the notices carry the same numbers as the Home screen', () => {
   const s = todaySummary(data)
   assert.equal(find('arrivals')?.title, `${s.arrivals.length} guests to check in`)
   assert.match(find('arrivals')!.body, /and 1 more$/)

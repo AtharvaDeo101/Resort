@@ -28,17 +28,17 @@ import Calendar from './screens/Calendar.tsx'
 import CheckIn from './screens/CheckIn.tsx'
 import CheckOut from './screens/CheckOut.tsx'
 import Guests from './screens/Guests.tsx'
+import Home from './screens/Home.tsx'
 import Inventory from './screens/Inventory.tsx'
 import NewBooking from './screens/NewBooking.tsx'
 import Rooms from './screens/Rooms.tsx'
 import Settings from './screens/Settings.tsx'
 import Staff from './screens/Staff.tsx'
-import Today from './screens/Today.tsx'
 import type { Data, Role, ScreenName, ScreenProps } from './types.ts'
 import { Page } from './ui.tsx'
 
 const screens: Record<ScreenName, { label: string; Screen: ComponentType<ScreenProps> }> = {
-  today: { label: 'Today', Screen: Today },
+  home: { label: 'Home', Screen: Home },
   calendar: { label: 'Calendar', Screen: Calendar },
   'new-booking': { label: 'New booking', Screen: NewBooking },
   'check-in': { label: 'Check-in', Screen: CheckIn },
@@ -50,7 +50,7 @@ const screens: Record<ScreenName, { label: string; Screen: ComponentType<ScreenP
   settings: { label: 'Settings', Screen: Settings },
 }
 const icons: Record<ScreenName, LucideIcon> = {
-  today: House,
+  home: House,
   calendar: CalendarDays,
   'new-booking': CirclePlus,
   'check-in': LogIn,
@@ -62,7 +62,7 @@ const icons: Record<ScreenName, LucideIcon> = {
   settings: SlidersHorizontal,
 }
 const footerLink = 'flex min-h-11 items-center gap-3 hover:underline focus-visible:outline-white md:min-h-9'
-const phoneBar: ScreenName[] = ['today', 'calendar', 'new-booking', 'rooms']
+const phoneBar: ScreenName[] = ['home', 'calendar', 'new-booking', 'rooms']
 
 const canOpen = (name: ScreenName, role: Role) => (name !== 'staff' && name !== 'settings') || can(role, name)
 
@@ -87,7 +87,7 @@ export default function App() {
   const [path, query] = hash.replace(/^#\/?/, '').split('?')
   const allowed = (Object.keys(screens) as ScreenName[]).filter((name) => canOpen(name, role))
   const isMore = path === 'more'
-  const current = allowed.find((name) => name === path) ?? 'today'
+  const current = allowed.find((name) => name === path) ?? 'home'
   const overPhoto = !isMore && current === 'new-booking'
   const { Screen } = screens[current]
   const params = Object.fromEntries(new URLSearchParams(query))
@@ -96,6 +96,11 @@ export default function App() {
   useEffect(() => {
     scrollTo(0, 0)
   }, [hash])
+
+  const title = `${isMore ? 'More' : screens[current].label} · ${data.settings.resortName}`
+  useEffect(() => {
+    document.title = title
+  }, [title])
 
   return (
     <div className="relative flex min-h-dvh flex-col bg-stone-50 text-stone-900">
@@ -107,7 +112,7 @@ export default function App() {
         >
           <div className="relative mx-auto flex max-w-7xl items-center gap-2 px-3 py-3 md:gap-4 md:px-4">
             {/* Taller than the row, into its padding, so the bar keeps its height */}
-            <a href={link('today')} className="-my-1.5 mr-auto shrink-0 focus-visible:outline-white">
+            <a href={link('home')} className="-my-1.5 mr-auto shrink-0 focus-visible:outline-white">
               <img src={logo} alt={data.settings.resortName} width={538} height={408} className="h-14 w-auto" />
             </a>
             <label className="flex items-center gap-2 text-sm md:order-last">
@@ -174,7 +179,8 @@ export default function App() {
         </main>
       </div>
 
-      <RoomRings data={data} />
+      {/* New booking counts the rooms itself, and has its own buttons in that corner */}
+      {!overPhoto && <RoomRings data={data} />}
 
       {/* The extra space at the bottom clears the room rings, and the fixed menu on a phone */}
       <footer className="mt-8 border-t-4 border-secondary bg-primary-dark pb-36 text-white md:pb-20 print:hidden">

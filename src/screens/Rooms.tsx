@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from 'react'
 import { Ticks } from '../filters.tsx'
+import { roomBox } from '../roomLook.ts'
 import {
   addDays,
   blockForRepair,
@@ -8,49 +9,53 @@ import {
   markRoom,
   occupant,
   repairToday,
+  type RoomStatus,
+  roomStatus,
+  roomStatuses,
   roomTypeOf,
-  type RoomState,
-  roomState,
   shortDate,
+  specsOf,
+  startCleaning,
 } from '../rules.ts'
 import type { Unit } from '../types.ts'
-import { Button, ErrorNote, Field, Input, Page, Popup, PopupButtons, RoomLabel } from '../ui.tsx'
+import { Button, ErrorNote, Field, Input, Page, Popup, PopupButtons, RoomLabel, Specs } from '../ui.tsx'
 import { type ScreenProps, useAction } from './props.ts'
 
-const states: RoomState[] = ['Clean', 'Occupied', 'Dirty', 'Out of order']
-const edges: Record<RoomState, string> = {
-  Clean: 'border-emerald-300 bg-emerald-50',
-  Occupied: 'border-sky-300 bg-sky-50',
-  Dirty: 'border-amber-400 bg-amber-50',
-  'Out of order': 'border-stone-400 bg-stone-100',
-}
-
 export default function Rooms(props: ScreenProps) {
-  const { data, save } = props
+  const { data, save, params } = props
   const [blocking, setBlocking] = useState<string | null>(null)
-  const count = (state: RoomState) => data.units.filter((u) => roomState(data, u.id) === state).length
+  const count = (status: RoomStatus) => data.units.filter((u) => roomStatus(data, u.id) === status).length
 
+  // Home opens this screen with a status or a room already picked
   // Nothing ticked in a group means everything in it
   const [wide] = useState(() => matchMedia('(min-width: 48rem)').matches)
-  const [number, setNumber] = useState('')
+  const [number, setNumber] = useState(params.room ?? '')
   const [types, setTypes] = useState<string[]>([])
-  const [ticked, setTicked] = useState<string[]>([])
+  const [ticked, setTicked] = useState<string[]>(roomStatuses.filter((s) => s === params.status))
+  const [specs, setSpecs] = useState<string[]>([])
   const shown = data.units.filter(
     (u) =>
       u.id.toLowerCase().includes(number.trim().toLowerCase()) &&
       (!types.length || types.includes(roomTypeOf(data, u.id).name)) &&
-      (!ticked.length || ticked.includes(roomState(data, u.id))),
+      (!ticked.length || ticked.includes(roomStatus(data, u.id))) &&
+      specs.every((s) => specsOf(data, u.id).includes(s)),
   )
 
   return (
     <Page wide title="Room status" aside={<span role="status">Showing {shown.length} of {data.units.length} rooms</span>}>
-      <ul className="flex flex-wrap gap-x-5 gap-y-2">
-        {states.map((state) => (
-          <li key={state} className="flex items-center gap-2">
-            <RoomLabel state={state} /> <span className="font-semibold tabular-nums">{count(state)}</span>
-          </li>
+      <div role="group" aria-label="Show rooms by status" className="flex flex-wrap gap-2">
+        {roomStatuses.map((status) => (
+          <button
+            key={status}
+            type="button"
+            aria-pressed={ticked.includes(status)}
+            onClick={() => setTicked(ticked.includes(status) ? ticked.filter((s) => s !== status) : [...ticked, status])}
+            className="flex min-h-11 items-center gap-2 rounded-lg border border-stone-300 bg-white px-2 hover:bg-stone-50 aria-pressed:border-primary aria-pressed:ring-1 aria-pressed:ring-primary"
+          >
+            <RoomLabel state={status} /> <span className="font-semibold tabular-nums">{count(status)}</span>
+          </button>
         ))}
-      </ul>
+      </div>
       <div className="grid items-start gap-4 md:grid-cols-[12rem_minmax(0,1fr)]">
         {/* Folded on a phone, where it sits above the rooms */}
         <details open={wide} className="rounded-xl border border-stone-200 bg-white shadow-box p-4 md:sticky md:top-48 xl:top-38">
@@ -67,18 +72,28 @@ export default function Rooms(props: ScreenProps) {
               onChange={setTypes}
             />
             <Ticks
-              title="Room state"
-              options={states}
-              all={data.units.map((u) => roomState(data, u.id))}
+              title="Room status"
+              options={roomStatuses}
+              all={data.units.map((u) => roomStatus(data, u.id))}
               ticked={ticked}
               onChange={setTicked}
             />
+            {data.roomSpecs.length > 0 && (
+              <Ticks
+                title="Specifications"
+                options={data.roomSpecs.map((s) => s.name)}
+                all={data.units.flatMap((u) => specsOf(data, u.id))}
+                ticked={specs}
+                onChange={setSpecs}
+              />
+            )}
             <Button
               className="w-full"
               onClick={() => {
                 setNumber('')
                 setTypes([])
                 setTicked([])
+                setSpecs([])
               }}
             >
               Clear filters
@@ -118,18 +133,20 @@ export default function Rooms(props: ScreenProps) {
 function UnitCard({ data, save, go, unit, onBlock }: ScreenProps & { unit: Unit; onBlock: () => void }) {
   const action = useAction(save)
   const today = data.settings.demoDate
-  const state = roomState(data, unit.id)
+  const status = roomStatus(data, unit.id)
+  const ready = status === 'Available' || status === 'Booked'
   const guest = occupant(data, unit.id)
   const repair = repairToday(data, unit.id)
   const arrival = data.bookings.find((b) => b.unitId === unit.id && b.status === 'Confirmed' && b.checkIn === today)
   const planned = data.repairBlocks.filter((r) => r.unitId === unit.id && r.from > today)
 
   return (
-    <li className={`flex flex-col gap-2 rounded-xl border p-3 shadow-box ${edges[state]}`}>
+    <li className={`flex flex-col gap-2 rounded-xl border p-3 shadow-box ${roomBox[status]}`}>
       <div className="flex items-center justify-between">
         <h3 className="text-lg font-semibold text-stone-900">{unit.id}</h3>
-        <RoomLabel state={state} />
+        <RoomLabel state={status} />
       </div>
+      <Specs names={specsOf(data, unit.id)} />
       <div className="flex-1 text-sm">
         {guest && (
           <p>
@@ -159,13 +176,16 @@ function UnitCard({ data, save, go, unit, onBlock }: ScreenProps & { unit: Unit;
       <div className="flex flex-wrap gap-2">
         {guest && <Button onClick={() => go('check-out', guest.id)}>Open bill</Button>}
         {repair && !guest && <Button onClick={() => action.run(endRepair(data, repair.id))}>Repair finished</Button>}
-        {state === 'Dirty' && (
+        {status === 'Dirty' && (
+          <Button onClick={() => action.run(startCleaning(data, unit.id))}>Start cleaning</Button>
+        )}
+        {(status === 'Dirty' || status === 'Cleaning') && (
           <Button look="primary" onClick={() => action.run(markRoom(data, unit.id, true))}>
             Mark clean
           </Button>
         )}
-        {state === 'Clean' && <Button onClick={() => action.run(markRoom(data, unit.id, false))}>Mark dirty</Button>}
-        {(state === 'Clean' || state === 'Dirty') && <Button onClick={onBlock}>Block for repair</Button>}
+        {ready && <Button onClick={() => action.run(markRoom(data, unit.id, false))}>Mark dirty</Button>}
+        {(ready || status === 'Dirty') && <Button onClick={onBlock}>Block for repair</Button>}
       </div>
     </li>
   )

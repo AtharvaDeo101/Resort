@@ -55,7 +55,7 @@ export default function NotificationBell({ data, role }: { data: Data; role: Rol
               const [Icon, colour] = icons[n.kind]
               return {
                 id: n.id,
-                app: 'Today',
+                app: 'Home',
                 title: n.title,
                 body: n.body,
                 time: n.time,
