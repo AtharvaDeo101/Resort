@@ -77,5 +77,3 @@ Run the tests, lint and build before you push.
 | `supabase/` | The shared database: setup steps, rules and tests |
 
 The photos are loaded by folder, so no code mentions them by name. Do not delete them as unused.
-
-Built with React, TypeScript, Vite and Tailwind CSS.
