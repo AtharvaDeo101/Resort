@@ -76,4 +76,3 @@ Run the tests, lint and build before you push.
 | `scanner/` | The helper that lets the app use a scanner |
 | `supabase/` | The shared database: setup steps, rules and tests |
 
-The photos are loaded by folder, so no code mentions them by name. Do not delete them as unused.
