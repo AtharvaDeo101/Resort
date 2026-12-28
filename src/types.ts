@@ -30,8 +30,14 @@ export type RoomSpec = {
  */
 export type Unit = { id: string; roomTypeId: string; clean: boolean; cleaning?: true; specIds: string[] }
 
-/** `to` is the day the unit is usable again, so it works like a check-out date. */
-export type RepairBlock = { id: string; unitId: string; from: ISODate; to: ISODate; reason: string }
+/**
+ * `to` is the day the unit is usable again, so it works like a check-out date.
+ * `done` once somebody has said the repair is finished. Without it, a repair past `to` may still be going on.
+ */
+export type RepairBlock = { id: string; unitId: string; from: ISODate; to: ISODate; reason: string; done?: true }
+
+/** Who cleans or repairs a room. The times are full ones, such as '2026-12-28T05:30:00.000Z'. */
+export type Job = { id: string; kind: 'Cleaning' | 'Repair'; unitId: string; staffId: string; given: string; started?: string; finished?: string }
 
 /**
  * Found by `mobile`: 10 digits for India, or '+' and the country code for anywhere else. A family can share one number, so two guests may have the same mobile, but never the same name too.
@@ -56,6 +62,8 @@ export type Booking = {
   /** Price agreed when booked, so later price edits do not change old bills. */
   pricePerNight: Paise
   discountPerNight: Paise
+  /** An amount off the room price once, however many nights. Missing when there is none. */
+  discountInAll?: Paise
   /** Kept here, not as a Charge, because it counts towards the room GST rate. */
   extraBedPerNight: Paise
   source: BookingSource
@@ -159,6 +167,11 @@ export type Resort = {
   paperLogo?: string
 }
 
+/** A row of rooms from left to right. '' is a gap, such as the stairs. */
+export type Floor = { name: string; rooms: string[] }
+/** Floors from the ground up. Cottages stand apart, each on its own, side by side. */
+export type Block = { id: string; name: string; kind: 'Building' | 'Cottages'; floors: Floor[] }
+
 export type RoomGst = Pick<Settings, 'roomGstLow' | 'roomGstHigh' | 'roomGstLimit'>
 
 export type Settings = {
@@ -180,6 +193,10 @@ export type Settings = {
   gstin?: string
   /** The kinds of ID that must be scanned on both sides. Any other is scanned on the front only. */
   twoSidedIds: IdType[]
+  /** The owner has switched the ID scanner off, so check-in does not offer to scan. */
+  scannerOff?: true
+  /** Where the rooms are, for the 3D view. Missing until the owner sets it, and then it is guessed from the room types. */
+  layout?: Block[]
   /** The highest invoice number of each financial year, kept when the bookings themselves are cleared. */
   invoicesUsed?: Record<string, number>
 }
@@ -198,6 +215,7 @@ export type Data = {
   roomSpecs: RoomSpec[]
   units: Unit[]
   repairBlocks: RepairBlock[]
+  jobs: Job[]
   guests: Guest[]
   bookings: Booking[]
   guestIds: GuestId[]
@@ -213,7 +231,9 @@ export type Data = {
 export type Role = 'Owner' | 'Receptionist'
 
 export type ScreenName =
+  | 'resort'
   | 'home'
+  | 'dashboard'
   | 'calendar'
   | 'new-booking'
   | 'check-in'

@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useState } from 'react'
+import AnimatedList from '@/components/react-bits/animated-list.tsx'
 import { listPeople, type Person, savePerson } from '../cloud.ts'
 import { Button, Card, ErrorNote, Field, Input, Label, Popup, PopupButtons, Select } from '../ui.tsx'
 
@@ -21,7 +22,7 @@ export default function PeopleSettings() {
     <Card title="People who can sign in">
       <ErrorNote>{error}</ErrorNote>
       {!people && !error && <p role="status">Loading…</p>}
-      <ul className="divide-y divide-stone-200">
+      <AnimatedList>
         {people?.map((p) => (
           <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
             <div className="min-w-0 flex-1 basis-52">
@@ -34,7 +35,7 @@ export default function PeopleSettings() {
             </Button>
           </li>
         ))}
-      </ul>
+      </AnimatedList>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <Button onClick={load}>Refresh</Button>
         <p className="min-w-0 flex-1 basis-64 text-sm text-stone-600">

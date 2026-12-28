@@ -1,19 +1,24 @@
 import { type FormEvent, useState } from 'react'
+import AnimatedList from '@/components/react-bits/animated-list.tsx'
+import LayoutSettings from './LayoutSettings.tsx'
 import { addUnit, removeSpec, removeUnit, saveSpec, saveUnit, setSpecRooms, specsOf } from '../rules.ts'
 import type { RoomSpec, Unit } from '../types.ts'
 import { Button, Card, ErrorNote, Field, Input, Popup, PopupButtons, Select, Specs } from '../ui.tsx'
 import { type ScreenProps, useAction } from './props.ts'
 
 type Props = Pick<ScreenProps, 'data' | 'role' | 'save'>
+type WithGo = Props & Pick<ScreenProps, 'go'>
 
 const toggle = (list: string[], item: string) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item])
 const roomCount = (n: number) => `${n} ${n === 1 ? 'room' : 'rooms'}`
 
-export default function RoomSettings(props: Props) {
+export default function RoomSettings({ go, ...props }: WithGo) {
   return (
     <div className="space-y-4">
       <SpecList {...props} />
       <RoomList {...props} />
+      {/* Starts afresh when a room is added or removed, so it can be placed */}
+      <LayoutSettings key={props.data.units.length} {...props} go={go} />
     </div>
   )
 }
@@ -37,7 +42,7 @@ function SpecList(props: Props) {
   return (
     <Card title="Room specifications" aside={data.roomSpecs.length}>
       <p className="mb-3 text-sm text-stone-600">Staff see these beside the room number when they choose a room for a guest.</p>
-      <ul className="divide-y divide-stone-200 border-y border-stone-200">
+      <AnimatedList>
         {data.roomSpecs.map((spec) => (
           <li key={spec.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2">
             <span className="min-w-40 flex-1">
@@ -58,7 +63,7 @@ function SpecList(props: Props) {
           </li>
         ))}
         {data.roomSpecs.length === 0 && <li className="py-3">No specifications yet. Add the first one below.</li>}
-      </ul>
+      </AnimatedList>
       <form onSubmit={add} className="mt-4 flex items-end gap-3">
         <div className="min-w-0 flex-1 sm:max-w-xs">
           <Field label="New specification">

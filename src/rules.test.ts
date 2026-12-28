@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  addAdult,
   amountInWords,
+  removeAdult,
+  rupeesInWords,
+  withCommas,
   addCharge,
   addDays,
   addPayment,
@@ -167,7 +171,7 @@ test('CGST equals SGST, and the lines plus rounding add up to a whole-rupee tota
 
 test('a 15% discount is accepted and anything above is refused', () => {
   assert.equal(discountRefusal(rs(4500), rs(675), 15), null)
-  assert.equal(discountRefusal(rs(4500), rs(675) + 1, 15), 'Needs manager approval')
+  assert.equal(discountRefusal(rs(4500), rs(675) + 1, 15), 'The most discount you can give is ₹675 (15% of the room price)')
   assert.ok(discountRefusal(rs(4500), -1, 15))
 })
 
@@ -790,7 +794,7 @@ test('guests, meals, discount and requests of a saved booking can be changed', (
   refused(edited({ adults: 0 }), /one adult/)
   refused(edited({ adults: 5 }), /holds 4 guests/)
   assert.equal(byId(ok(edited({ adults: 5, extraBed: true })), b.id).extraBedPerNight, rs(1000))
-  refused(edited({ discountPerNight: rs(700) }), /above 15%/)
+  refused(edited({ discountPerNight: rs(700) }), /most discount/)
   const here = unpaidDeparture(d)
   refused(editBooking(d, here.id, { ...editOf(here), adults: 1 }), /after check-in/)
   refused(editBooking(d, find(d, (x) => x.status === 'Checked-out').id, editOf(b)), /cannot be changed/)
@@ -917,4 +921,37 @@ test('a backup put back never brings an invoice number round again', () => {
   assert.equal(nextInvoiceNo(keepInvoiceNumbers(backup, later), today), nextInvoiceNo(later, today))
   // The made-up guests of a new computer do not count
   assert.equal(nextInvoiceNo(keepInvoiceNumbers(ok(clearRecords(backup, 'Owner', true)), fresh()), today), 'SR/26-27/0001')
+})
+
+test('an amount gets Indian commas while it is typed, and is said in words', () => {
+  const typed: [string, string][] = [
+    ['', ''], ['5', '5'], ['1000', '1,000'], ['150000', '1,50,000'], ['12345678', '1,23,45,678'], ['1,0000', '10,000'],
+    ['₹ 2500.505', '2,500.50'], ['0500', '500'], ['0', '0'], ['1000.', '1,000.'], ['abc', ''],
+  ]
+  for (const [text, shown] of typed) assert.equal(withCommas(text), shown, text)
+  assert.equal(parseRupees(withCommas('150000')), rs(150000))
+  const said: [number, string][] = [
+    [0, 'Zero rupees'], [100, 'One rupee'], [100000, 'One thousand rupees'], [15000000, 'One lakh fifty thousand rupees'],
+    [100050, 'One thousand rupees and fifty paise'], [50, 'Fifty paise'],
+  ]
+  for (const [amount, words] of said) assert.equal(rupeesInWords(amount), words)
+})
+
+test('the number of adults can be put right at check-in, and the price stays', () => {
+  const data = sampleData(today)
+  const booking = data.bookings.find((b) => b.status === 'Confirmed' && b.adults === 2)!
+  const one = ok(removeAdult(data, booking.id, 1))
+  const now = one.bookings.find((b) => b.id === booking.id)!
+  assert.deepEqual(now, { ...booking, adults: 1, requests: undefined })
+  refused(removeAdult(one, booking.id, 0), /at least one adult/)
+  assert.equal(ok(addAdult(one, booking.id)).bookings.find((b) => b.id === booking.id)!.adults, 2)
+  let full: Data = one
+  for (let i = 0; i < 10; i++) {
+    const next = addAdult(full, booking.id)
+    if (!next.ok) break
+    full = next.data
+  }
+  refused(addAdult(full, booking.id), /holds/)
+  const scan = { id: 'dx', bookingId: booking.id, guestId: booking.guestId, adult: 1, name: 'A', idType: 'Passport' as const, date: today, pages: [] }
+  refused(removeAdult({ ...data, idDocuments: [scan] }, booking.id, 1), /already scanned/)
 })

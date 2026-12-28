@@ -1,7 +1,7 @@
 // A plain sentence for everything that changed between two saves, so the owner can see what was done and when.
 
 import { guestName, money, shortDate } from './rules.ts'
-import type { Booking, Correction, Data, LogEntry, Payment } from './types.ts'
+import type { Booking, Correction, Data, Job, LogEntry, Payment } from './types.ts'
 
 /** Enough for many months, and small beside the records themselves. */
 const most = 2000
@@ -73,7 +73,13 @@ export function changes(before: Data, after: Data): string[] {
 
   const repairs = compare(before.repairBlocks, after.repairBlocks)
   for (const r of repairs.added) lines.push(`${r.unitId} blocked for repair: ${r.reason}`)
-  for (const r of [...repairs.removed, ...repairs.changed.map((c) => c.to)]) lines.push(`Repair of ${r.unitId} ended`)
+  for (const r of repairs.removed) lines.push(`Repair of ${r.unitId} ended`)
+  for (const { to } of repairs.changed) lines.push(to.done ? `Repair of ${to.unitId} ended` : `Repair of ${to.unitId} now ready on ${shortDate(to.to)}`)
+
+  const jobs = compare(before.jobs, after.jobs)
+  const jobText = (j: Job) => `${j.kind} of ${j.unitId} ${j.finished ? 'finished by' : j.started ? 'started by' : 'given to'} ${after.staff.find((s) => s.id === j.staffId)?.name ?? 'staff'}`
+  for (const j of [...jobs.added, ...jobs.changed.map((c) => c.to)]) lines.push(jobText(j))
+  for (const j of jobs.removed) lines.push(`${j.kind} of ${j.unitId} taken back`)
 
   const itemName = (id: string) => after.stockItems.find((s) => s.id === id)?.name ?? 'Stock'
   for (const m of compare(before.stockMovements, after.stockMovements).added) lines.push(`${itemName(m.itemId)}: ${m.reason.toLowerCase()}, ${Math.abs(m.quantity)}`)
@@ -81,7 +87,8 @@ export function changes(before: Data, after: Data): string[] {
   for (const p of [...staff.added, ...staff.changed.map((c) => c.to)]) lines.push(`Staff record of ${p.name} saved`)
   if (before.attendance !== after.attendance) lines.push('Attendance marked')
 
-  if (JSON.stringify([before.settings, before.roomTypes]) !== JSON.stringify([after.settings, after.roomTypes])) lines.push('Prices, GST or resort settings changed')
+  if (before.settings.scannerOff !== after.settings.scannerOff) lines.push(`ID scanning switched ${after.settings.scannerOff ? 'off' : 'on'}`)
+  else if (JSON.stringify([before.settings, before.roomTypes]) !== JSON.stringify([after.settings, after.roomTypes])) lines.push('Prices, GST or resort settings changed')
   if (JSON.stringify(before.roomSpecs) !== JSON.stringify(after.roomSpecs)) lines.push('Room specifications changed')
   return lines
 }

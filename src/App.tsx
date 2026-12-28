@@ -1,6 +1,7 @@
 import {
   BedDouble,
   CalendarDays,
+  ChartColumn,
   CirclePlus,
   House,
   IdCard,
@@ -14,11 +15,13 @@ import {
   SlidersHorizontal,
   Smartphone,
   type LucideIcon,
+  Palmtree,
   UserRound,
   Users,
 } from 'lucide-react'
 import { type FormEvent, useEffect, useState, useSyncExternalStore, type ComponentType } from 'react'
 import SmoothTab from '@/components/kokonutui/smooth-tab.tsx'
+import magnumOpus from './assets/magnum-opus-logo.png'
 import { BesideTitle } from './besideTitle.ts'
 import { getState, hasOwnerPassword, isOwnerPassword, loadRole, save, saveRole, search, subscribe } from './data.ts'
 import { isShared } from './cloud.ts'
@@ -26,15 +29,18 @@ import { formatDate } from './dates.ts'
 import Gate, { AccountPopup } from './Login.tsx'
 import { screenLogo } from './logos.ts'
 import NotificationBell from './NotificationBell.tsx'
+import { draws3d } from './roomLook.ts'
 import { can } from './rules.ts'
 import RoomRings from './RoomRings.tsx'
 import Calendar from './screens/Calendar.tsx'
 import CheckIn from './screens/CheckIn.tsx'
 import CheckOut from './screens/CheckOut.tsx'
+import Dashboard from './screens/Dashboard.tsx'
 import Guests from './screens/Guests.tsx'
 import Home from './screens/Home.tsx'
 import Inventory from './screens/Inventory.tsx'
 import NewBooking from './screens/NewBooking.tsx'
+import Resort3D from './screens/Resort.tsx'
 import Rooms from './screens/Rooms.tsx'
 import Settings from './screens/Settings.tsx'
 import Staff from './screens/Staff.tsx'
@@ -43,6 +49,8 @@ import { ErrorNote, Field, Input, Page, Popup, PopupButtons } from './ui.tsx'
 
 const screens: Record<ScreenName, { label: string; Screen: ComponentType<ScreenProps> }> = {
   home: { label: 'Home', Screen: Home },
+  resort: { label: '3D resort', Screen: Resort3D },
+  dashboard: { label: 'Dashboard', Screen: Dashboard },
   calendar: { label: 'Calendar', Screen: Calendar },
   'new-booking': { label: 'New booking', Screen: NewBooking },
   'check-in': { label: 'Check-in', Screen: CheckIn },
@@ -55,6 +63,8 @@ const screens: Record<ScreenName, { label: string; Screen: ComponentType<ScreenP
 }
 const icons: Record<ScreenName, LucideIcon> = {
   home: House,
+  resort: Palmtree,
+  dashboard: ChartColumn,
   calendar: CalendarDays,
   'new-booking': CirclePlus,
   'check-in': LogIn,
@@ -71,7 +81,8 @@ const phoneBar: ScreenName[] = ['home', 'calendar', 'new-booking', 'rooms']
 /** '0240-2472372 / 73' is dialled as 02402472372. */
 const dial = (phone: string) => `tel:${phone.split(/[/,]/)[0].replace(/[^\d+]/g, '')}`
 
-const canOpen = (name: ScreenName, role: Role) => (name !== 'staff' && name !== 'settings') || can(role, name)
+const canOpen = (name: ScreenName, role: Role) =>
+  name === 'dashboard' ? can(role, 'revenue') : name === 'staff' || name === 'settings' ? can(role, name) : true
 
 const link = (name: ScreenName, params: Record<string, string> = {}) => {
   const query = new URLSearchParams(params).toString()
@@ -85,6 +96,9 @@ const onHashChange = (notify: () => void) => {
   addEventListener('hashchange', notify)
   return () => removeEventListener('hashchange', notify)
 }
+
+/** The living resort is the first thing a computer shows. A phone, or a computer that cannot draw it well, starts on Home. */
+const firstScreen: ScreenName = matchMedia('(min-width: 64rem)').matches && draws3d(true) ? 'resort' : 'home'
 
 export default function App() {
   const { data, error, place, user, offline, saving } = useSyncExternalStore(subscribe, getState)
@@ -109,7 +123,7 @@ function Resort() {
   const [path, query] = hash.replace(/^#\/?/, '').split('?')
   const allowed = (Object.keys(screens) as ScreenName[]).filter((name) => canOpen(name, role))
   const isMore = path === 'more'
-  const current = allowed.find((name) => name === path) ?? 'home'
+  const current = allowed.find((name) => name === path) ?? (path ? 'home' : firstScreen)
   const overPhoto = !isMore && current === 'new-booking'
   const { Screen } = screens[current]
   const params = Object.fromEntries(new URLSearchParams(query))
@@ -123,6 +137,19 @@ function Resort() {
   useEffect(() => {
     document.title = title
   }, [title])
+
+  // It fills the whole screen, with a menu of its own
+  if (current === 'resort' && !isMore)
+    return (
+      <>
+        <Screen data={data} role={role} params={params} go={go} save={save} />
+        {(offline || error) && (
+          <p role="alert" className="fixed top-20 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-red-700 px-4 py-3 text-white shadow-lg">
+            {error || 'No internet. Nothing can be saved until it is back.'}
+          </p>
+        )}
+      </>
+    )
 
   return (
     <div className="relative flex min-h-dvh flex-col bg-stone-50 text-stone-900">
@@ -222,8 +249,8 @@ function Resort() {
 
       <RoomRings data={data} />
 
-      {/* The extra space at the bottom clears the room rings, and the fixed menu on a phone */}
-      <footer className="mt-8 border-t-4 border-secondary bg-primary-dark pb-36 text-white md:pb-20 print:hidden">
+      {/* The space at the bottom clears the fixed menu on a phone */}
+      <footer className="mt-8 border-t-4 border-secondary bg-primary-dark pb-[calc(4rem+env(safe-area-inset-bottom))] text-white md:pb-0 print:hidden">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-8 md:grid-cols-[1.2fr_1fr_1.3fr]">
           <div>
             <img src={logo} alt={resortName} className="h-24 w-auto max-w-56 object-contain object-left" />
@@ -271,6 +298,11 @@ function Resort() {
               )}
             </ul>
           </address>
+          <p className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-white/80 md:col-span-2 md:col-start-2 md:-mt-4">
+            Developed By - Magnum Opus Business Solutions
+            {/* The logo is dark on white, made for paper. Turned round and blended, only its letters show */}
+            <img src={magnumOpus} alt="" className="h-9 w-auto mix-blend-screen grayscale invert" />
+          </p>
         </div>
         <div className="border-t border-white/15">
           <div className="mx-auto flex max-w-7xl flex-col gap-1 px-4 py-4 text-sm text-white/80 md:flex-row md:justify-between">

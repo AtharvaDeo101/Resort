@@ -2,8 +2,10 @@
 
 import { BedDouble } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
+import AnimatedList from '@/components/react-bits/animated-list.tsx'
 import { search } from '../data.ts'
 import { formatDate } from '../dates.ts'
+import { DiscountInput } from '../DiscountInput.tsx'
 import { EditGuest, GuestFields } from '../GuestForm.tsx'
 import { guestHistory } from '../guests.ts'
 import { cleanMobile, isGuestMobile, shareGuests, type Stay } from '../newBooking.ts'
@@ -25,8 +27,8 @@ import {
   takesExtraBed,
 } from '../rules.ts'
 import { DateRange, Occupancy } from '../StayPicker.tsx'
-import type { BookingSource, Data, Guest, MealPlan, PaymentMode, RoomType } from '../types.ts'
-import { Button, Card, ErrorNote, Field, Input, Label, RoomLabel, Select, Specs } from '../ui.tsx'
+import type { BookingSource, Data, Guest, MealPlan, Paise, PaymentMode, RoomType } from '../types.ts'
+import { Button, Card, ErrorNote, Field, Input, Label, MoneyInput, RoomLabel, Select, Specs } from '../ui.tsx'
 import type { BookingForm } from './NewBooking.tsx'
 
 const modes: PaymentMode[] = ['Cash', 'UPI', 'Card', 'Bank']
@@ -167,7 +169,7 @@ export function GuestStep({ data, form, change, save, guest, matches, largest }:
 
 function GuestButtons({ data, guests, pick }: { data: Data; guests: Guest[]; pick: (g: Guest) => void }) {
   return (
-    <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+    <AnimatedList className="mt-2">
       {guests.map((g) => {
         const stays = guestHistory(data, g.id).past.length
         return (
@@ -175,7 +177,7 @@ function GuestButtons({ data, guests, pick }: { data: Data; guests: Guest[]; pic
             <button
               type="button"
               onClick={() => pick(g)}
-              className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg border border-stone-300 px-3 py-2 text-left hover:border-primary hover:bg-primary-50"
+              className="flex min-h-12 w-full items-center justify-between gap-3 py-2 text-left hover:bg-primary-50"
             >
               <span className="min-w-0">
                 <span className="block font-medium text-stone-900">{g.name}</span>
@@ -186,7 +188,7 @@ function GuestButtons({ data, guests, pick }: { data: Data; guests: Guest[]; pic
           </li>
         )
       })}
-    </ul>
+    </AnimatedList>
   )
 }
 
@@ -467,7 +469,7 @@ export function RoomStep(props: StepProps & { filters: Filters; setFilters: (nex
 
 // ---------- 4. Services ----------
 
-export function ServicesStep({ data, form, change, beds }: StepProps) {
+export function ServicesStep({ data, form, change, beds, price }: StepProps & { price?: Paise }) {
   const { extras, extraBedPrice, discountLimit } = data.settings
   // Food and drink is added to the bill during the stay, not here
   const services = extras.filter((e) => !e.food)
@@ -512,11 +514,7 @@ export function ServicesStep({ data, form, change, beds }: StepProps) {
       </Card>
       <Card title="Discount and requests">
         <div className="space-y-3">
-          <div className="sm:w-64">
-            <Field label={`Discount per ${form.unitIds.length > 1 ? 'room per ' : ''}night (₹), up to ${discountLimit}%`}>
-              <Input inputMode="decimal" value={form.discount} onChange={(e) => change({ discount: e.target.value })} />
-            </Field>
-          </div>
+          <DiscountInput value={form} onChange={change} price={price} limit={discountLimit} />
           <Field label="Special requests">
             <textarea
               rows={3}
@@ -574,7 +572,7 @@ export function SummaryStep({ data, form, change, guest, stay, bills, edit }: Su
         </Card>
       </div>
       <Card title={rooms.length === 1 ? 'Room' : `${rooms.length} rooms`} aside={change1(2, 'rooms')}>
-        <ul className="divide-y divide-stone-200">
+        <AnimatedList>
           {rooms.map((r, i) => (
             <li key={r.unitId} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
               <span className="font-semibold text-stone-900">{r.unitId}</span>
@@ -592,7 +590,7 @@ export function SummaryStep({ data, form, change, guest, stay, bills, edit }: Su
               )}
             </li>
           ))}
-        </ul>
+        </AnimatedList>
         {rooms.length > 1 && (
           <p className="mt-2 text-sm text-stone-600">
             Each room gets its own booking number and bill. Services are on the bill for {rooms[0].unitId}.
@@ -607,7 +605,7 @@ export function SummaryStep({ data, form, change, guest, stay, bills, edit }: Su
       <Card title="Advance" aside="Optional">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <Field label="Amount (₹)">
-            <Input inputMode="decimal" value={form.advance} onChange={(e) => change({ advance: e.target.value })} />
+            <MoneyInput value={form.advance} onChange={(value) => change({ advance: value })} />
           </Field>
           <Field label="Mode">
             <Select options={modes} value={form.mode} onChange={(e) => change({ mode: e.target.value as PaymentMode })} />

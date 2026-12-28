@@ -118,7 +118,7 @@ function sheetsOf(root: HTMLElement, origin: DOMRect, items: Item[]): Sheet[] {
   let start = 0
   let head: Item[] = []
   let headHeight = 0
-  while (sheets.length < 50) {
+  while (sheets.length < 2000) {
     const room = pageHeight(!sheets.length) - headHeight
     if (total - start <= room + 1) {
       sheets.push({ start, end: total + 1, head, headHeight })

@@ -43,7 +43,7 @@ import {
 } from '../rules.ts'
 import type { Booking, Correction, Data, Guest, Paise, PaymentMode } from '../types.ts'
 import { saveFile } from '../saveFile.ts'
-import { Button, Card, ErrorNote, Field, Input, Label, Page, Popup, PopupButtons, Select } from '../ui.tsx'
+import { Button, Card, ErrorNote, Field, Input, Label, MoneyInput, Page, Popup, PopupButtons, Select } from '../ui.tsx'
 import { type ScreenProps, useAction } from './props.ts'
 
 const modes: PaymentMode[] = ['Cash', 'UPI', 'Card', 'Bank']
@@ -555,7 +555,7 @@ function MoneyForm({ title, button, start, onSave, save }: MoneyFormProps) {
       <form onSubmit={submit} className="space-y-3">
         <div className="grid grid-cols-2 gap-3">
           <Field label="Amount (₹)">
-            <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <MoneyInput value={amount} onChange={setAmount} />
           </Field>
           <Field label="Mode">
             <Select options={modes} value={mode} onChange={(e) => setMode(e.target.value as PaymentMode)} />
@@ -605,7 +605,7 @@ function ChargeForm({ data, booking, save }: { data: Data; booking: Booking; sav
             <Select options={[...extras.map((e) => e.name), other]} value={picked} onChange={(e) => pick(e.target.value)} />
           </Field>
           <Field label="Amount before GST (₹)">
-            <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <MoneyInput value={amount} onChange={setAmount} />
           </Field>
         </div>
         {!extra && (

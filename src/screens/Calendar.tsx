@@ -1,4 +1,5 @@
 import { type ReactNode, useState } from 'react'
+import AnimatedList from '@/components/react-bits/animated-list.tsx'
 import { daysFrom, dayFacts, monthWeeks, type Placed, stack, weekStart } from '../calendar.ts'
 import { getState } from '../data.ts'
 import { addMonths, formatDate, monthName } from '../dates.ts'
@@ -353,7 +354,7 @@ function Day(props: Shared & { date: ISODate; bookings: Booking[]; hidden: Kind[
       {lists.map(([title, list, none]) => (
         <Card key={title} title={title} aside={list.length}>
           {list.length === 0 && <p className="text-sm text-stone-600">{none}</p>}
-          <ul className="space-y-1.5">
+          <AnimatedList>
             {list.map((b) => {
               const { balance } = billFor(data, b)
               const people = b.adults + b.children
@@ -375,11 +376,11 @@ function Day(props: Shared & { date: ISODate; bookings: Booking[]; hidden: Kind[
                 </li>
               )
             })}
-          </ul>
+          </AnimatedList>
         </Card>
       ))}
       <Card title="Free rooms this night">
-        <ul className="divide-y divide-stone-200">
+        <AnimatedList>
           {data.roomTypes
             .filter((t) => !hiddenTypes.includes(t.id))
             .map((t) => {
@@ -394,7 +395,7 @@ function Day(props: Shared & { date: ISODate; bookings: Booking[]; hidden: Kind[
                 </li>
               )
             })}
-        </ul>
+        </AnimatedList>
         {date >= today && (
           <Button className="mt-3 w-full" onClick={() => book(date)}>
             Book from this day
@@ -403,13 +404,13 @@ function Day(props: Shared & { date: ISODate; bookings: Booking[]; hidden: Kind[
         {repairs.length > 0 && (
           <>
             <h3 className="mt-4 mb-1 text-sm font-semibold text-stone-900">Under repair</h3>
-            <ul className="space-y-1.5">
+            <AnimatedList>
               {repairs.map((r) => (
                 <li key={r.id} className={`rounded-md border px-3 py-2 text-sm ${look.Repair}`}>
                   <strong>{r.unitId}</strong> {r.label.replace('Repair: ', '')}, ready {shortDate(r.to)}
                 </li>
               ))}
-            </ul>
+            </AnimatedList>
           </>
         )}
       </Card>
@@ -495,7 +496,7 @@ function Rooms(props: {
           ))}
         </div>
         <h3 className="mb-2 font-semibold">{formatDate(picked)}</h3>
-        <ul className="card divide-y divide-stone-200 p-0">
+        <AnimatedList>
           {units.map((u) => (
             <li key={u.id} className="flex gap-3 p-2">
               <strong className="w-10 shrink-0 pt-2.5 pl-1">{u.id}</strong>
@@ -526,7 +527,7 @@ function Rooms(props: {
               </div>
             </li>
           ))}
-        </ul>
+        </AnimatedList>
       </div>
     </>
   )

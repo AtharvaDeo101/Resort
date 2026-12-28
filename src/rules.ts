@@ -11,6 +11,7 @@ import type {
   Correction,
   Data,
   Guest,
+  Job,
   GuestId,
   IdDocument,
   IdSide,
@@ -76,6 +77,24 @@ function words(n: number): string {
 
 /** 2076800 becomes 'Rupees twenty thousand seven hundred sixty-eight only'. For totals, which are whole rupees. */
 export const amountInWords = (amount: Paise) => `Rupees ${words(Math.round(Math.abs(amount) / 100)) || 'zero'} only`
+
+/** What was typed for an amount, with the commas an Indian amount has: '150000' becomes '1,50,000'. */
+export function withCommas(typed: string): string {
+  const [whole, ...rest] = typed.replace(/[^\d.]/g, '').split('.')
+  const digits = whole.replace(/^0+(?=\d)/, '')
+  const grouped = digits.length > 3 ? `${digits.slice(0, -3).replace(/\B(?=(\d\d)+$)/g, ',')},${digits.slice(-3)}` : digits
+  return rest.length ? `${grouped}.${rest.join('').slice(0, 2)}` : grouped
+}
+
+/** 100050 becomes 'One thousand rupees and fifty paise', to check an amount while typing it. */
+export function rupeesInWords(amount: Paise): string {
+  const [rupees, paise] = [Math.floor(amount / 100), amount % 100]
+  const text = [
+    (rupees || !paise) && `${words(rupees) || 'zero'} ${rupees === 1 ? 'rupee' : 'rupees'}`,
+    paise && `${words(paise)} paise`,
+  ].filter(Boolean).join(' and ')
+  return text[0].toUpperCase() + text.slice(1)
+}
 
 /** '13:00' becomes '1 PM', and '10:30' becomes '10:30 AM'. */
 export function clockTime(time: string): string {
@@ -292,14 +311,16 @@ export function roomRefusal(data: Data, unitId: string): string | null {
   }
 }
 
-export function markRoom(data: Data, unitId: string, clean: boolean): Result {
+export function markRoom(data: Data, unitId: string, clean: boolean, at = new Date().toISOString()): Result {
   if (occupant(data, unitId)) return refuse(`${unitId} is occupied, so it cannot be marked clean or dirty`)
-  return done(withClean(data, unitId, clean))
+  // Clean means the job is over. Dirty again means it has to be started again
+  return done(changeJob(withClean(data, unitId, clean), unitId, 'Cleaning', (job) => (clean ? { ...job, finished: at } : { ...job, started: undefined })))
 }
 
-export function startCleaning(data: Data, unitId: string): Result {
+export function startCleaning(data: Data, unitId: string, at = new Date().toISOString()): Result {
   if (roomState(data, unitId) !== 'Dirty') return refuse(`${unitId} is not waiting to be cleaned`)
-  return done({ ...data, units: data.units.map((u) => (u.id === unitId ? { ...u, cleaning: true } : u)) })
+  const cleaning: Data = { ...data, units: data.units.map((u) => (u.id === unitId ? { ...u, cleaning: true } : u)) }
+  return done(changeJob(cleaning, unitId, 'Cleaning', (job) => ({ ...job, started: at })))
 }
 
 export function blockForRepair(data: Data, unitId: string, from: ISODate, to: ISODate, reason: string): Result {
@@ -315,22 +336,125 @@ export function blockForRepair(data: Data, unitId: string, from: ISODate, to: IS
 }
 
 /** Frees the unit from today. A block that has not started is removed completely. */
-export function endRepair(data: Data, blockId: string): Result {
+export function endRepair(data: Data, blockId: string, at = new Date().toISOString()): Result {
   const today = data.settings.demoDate
+  const block = data.repairBlocks.find((r) => r.id === blockId)
+  const left = block ? changeJob(data, block.unitId, 'Repair', (job) => ({ ...job, finished: at })) : data
   return done({
-    ...data,
+    ...left,
     repairBlocks: data.repairBlocks.flatMap((r) => {
       if (r.id !== blockId) return [r]
-      return r.from < today ? [{ ...r, to: today }] : []
+      // One that is past its date already gave the room back then
+      return r.from < today ? [{ ...r, to: r.to < today ? r.to : today, done: true as const }] : []
     }),
   })
 }
 
+/** A new ready date, for a repair going on or one that is past its date and not finished. */
+export function moveRepair(data: Data, blockId: string, to: ISODate): Result {
+  const today = data.settings.demoDate
+  const block = data.repairBlocks.find((r) => r.id === blockId)
+  if (!block || block.done) return refuse('This repair is already finished')
+  if (!isDate(to)) return refuse('Enter the date')
+  if (to <= today) return refuse('The day it is ready must be after today')
+  if (block.to <= today && occupant(data, block.unitId)) return refuse(roomRefusal(data, block.unitId)!)
+  const clash = to > block.to ? findClash(data, block.unitId, block.to, to) : null
+  if (clash) return refuse(clashReason(data, clash))
+  return done({ ...data, repairBlocks: data.repairBlocks.map((r) => (r.id === blockId ? { ...r, to } : r)) })
+}
+
+/** Past the ready date with nobody saying it is finished. A guest who has stayed since then shows that it was. */
+export const overdueRepairs = (data: Data): RepairBlock[] =>
+  data.repairBlocks.filter(
+    (r) =>
+      !r.done && r.to <= data.settings.demoDate && r.to >= addDays(data.settings.demoDate, -30) &&
+      !repairToday(data, r.unitId) &&
+      !data.bookings.some((b) => b.unitId === r.unitId && b.checkIn >= r.to && (b.status === 'Checked-in' || b.status === 'Checked-out')),
+  )
+
+// ---------- Who cleans and who repairs ----------
+
+export const openJob = (data: Data, unitId: string, kind: Job['kind']): Job | undefined => data.jobs.find((j) => j.unitId === unitId && j.kind === kind && !j.finished)
+
+const changeJob = (data: Data, unitId: string, kind: Job['kind'], change: (job: Job) => Job): Data => {
+  const job = openJob(data, unitId, kind)
+  return job ? { ...data, jobs: data.jobs.map((j) => (j === job ? change(j) : j)) } : data
+}
+
+/** The work a room needs now, if any. */
+export function workOf(data: Data, unitId: string): Job['kind'] | null {
+  const state = roomState(data, unitId)
+  return state === 'Dirty' || state === 'Cleaning' ? 'Cleaning' : state === 'Out of order' || overdueRepairs(data).some((r) => r.unitId === unitId) ? 'Repair' : null
+}
+
+/** Gives the room's work to somebody. If it was someone else's, the new person starts it again. */
+export function giveJob(data: Data, unitId: string, staffId: string, at = new Date().toISOString()): Result {
+  const kind = workOf(data, unitId)
+  if (!kind) return refuse(`${unitId} does not need cleaning or repair`)
+  if (!data.staff.find((s) => s.id === staffId)?.active) return refuse('This person is not active')
+  const job = openJob(data, unitId, kind)
+  if (job?.staffId === staffId) return done(data)
+  // Being cleaned by somebody else is over too
+  const units = kind === 'Cleaning' && job?.started ? withClean(data, unitId, false).units : data.units
+  if (job) return done({ ...data, units, jobs: data.jobs.map((j) => (j === job ? { id: j.id, kind, unitId, staffId, given: at } : j)) })
+  // Already being cleaned when somebody says by whom
+  const started = kind === 'Cleaning' && roomState(data, unitId) === 'Cleaning' ? { started: at } : {}
+  return done({ ...data, jobs: [...data.jobs, { id: newId('j', data.jobs), kind, unitId, staffId, given: at, ...started }] })
+}
+
+export function startJob(data: Data, unitId: string, at = new Date().toISOString()): Result {
+  const kind = workOf(data, unitId)
+  if (kind === 'Cleaning') return startCleaning(data, unitId, at)
+  const job = openJob(data, unitId, 'Repair')
+  if (!kind || !job) return refuse('Choose who does it first')
+  if (job.started) return refuse('This work has already started')
+  return done(changeJob(data, unitId, 'Repair', (j) => ({ ...j, started: at })))
+}
+
+/** Nobody does it after all. */
+export function dropJob(data: Data, unitId: string): Result {
+  const kind = workOf(data, unitId)
+  const job = kind && openJob(data, unitId, kind)
+  if (!job) return done(data)
+  const units = kind === 'Cleaning' && job.started ? withClean(data, unitId, false).units : data.units
+  return done({ ...data, units, jobs: data.jobs.filter((j) => j !== job) })
+}
+
 // ---------- Bill ----------
 
+/** Both are for the whole stay. */
 export function discountRefusal(price: Paise, discount: Paise, limit: Percent): string | null {
   if (!Number.isSafeInteger(discount) || discount < 0) return 'Enter a discount of zero or more'
-  return discount * 100 > price * limit ? 'Needs manager approval' : null
+  return discount * 100 > price * limit ? `The most discount you can give is ${money(Math.floor((price * limit) / 100))} (${limit}% of the room price)` : null
+}
+
+/** Paise off, or NaN for a percentage that is not a number. */
+export const percentOf = (price: Paise, percent: number): Paise => Math.round((price * percent) / 100)
+
+/** '10', '7.5' or '10%'. Null for anything else, or above 100. */
+export function parsePercent(text: string): number | null {
+  const plain = text.trim().replace(/\s*%$/, '')
+  return /^\d{1,3}(\.\d{1,2})?$/.test(plain) && Number(plain) <= 100 ? Number(plain) : null
+}
+
+type Discounted = Pick<Booking, 'checkIn' | 'checkOut' | 'pricePerNight' | 'discountPerNight' | 'discountInAll'>
+
+/** For the whole stay. */
+export const discountOf = (b: Discounted): Paise => b.discountPerNight * nightsBetween(b.checkIn, b.checkOut) + (b.discountInAll ?? 0)
+
+/** The percentage a discount was given as, or undefined when it was an amount. */
+export const discountPercent = (b: Discounted): number | undefined =>
+  b.discountPerNight > 0 && !b.discountInAll && (b.discountPerNight * 10000) % b.pricePerNight === 0 ? (b.discountPerNight * 100) / b.pricePerNight : undefined
+
+export type DiscountKind = 'Amount' | 'Percentage'
+/** As it is typed. */
+export type Discount = { discountIn: DiscountKind; discount: string }
+
+/** The discount of a saved booking, ready to be changed. */
+export function givenAs(b: Discounted): Discount {
+  const percent = discountPercent(b)
+  if (percent !== undefined) return { discountIn: 'Percentage', discount: String(percent) }
+  return { discountIn: 'Amount', discount: discountOf(b) ? String(discountOf(b) / 100) : '' }
 }
 
 /** The rate depends on the price per night after discount, including any extra bed. */
@@ -364,7 +488,7 @@ export type Bill = {
 
 type StayPrice = Pick<
   Booking,
-  'checkIn' | 'checkOut' | 'pricePerNight' | 'discountPerNight' | 'extraBedPerNight' | 'status'
+  'checkIn' | 'checkOut' | 'pricePerNight' | 'discountPerNight' | 'discountInAll' | 'extraBedPerNight' | 'status'
 >
 
 /** False once the owner has taken a wrong charge or payment off. */
@@ -378,9 +502,10 @@ export function calculateBill(stay: StayPrice, allCharges: Charge[], allPayments
   const stayed = stay.status !== 'Cancelled' && stay.status !== 'No-show'
   const nights = stayed ? nightsBetween(stay.checkIn, stay.checkOut) : 0
 
-  const perNight = stay.pricePerNight - stay.discountPerNight + stay.extraBedPerNight
-  const rate = roomGstRate(perNight, s)
-  const roomHalf = halfGst(perNight * nights, rate)
+  const discount = nights ? discountOf(stay) : 0
+  const taxable = (stay.pricePerNight + stay.extraBedPerNight) * nights - discount
+  const rate = roomGstRate(nights ? taxable / nights : stay.pricePerNight - stay.discountPerNight + stay.extraBedPerNight, s)
+  const roomHalf = halfGst(taxable, rate)
 
   const extras = charges.map(({ id, date, description, amount, gstRate }) => ({
     id,
@@ -392,7 +517,7 @@ export function calculateBill(stay: StayPrice, allCharges: Charge[], allPayments
   }))
 
   const half = extras.reduce((n, e) => n + e.gst / 2, roomHalf)
-  const exact = perNight * nights + extras.reduce((n, e) => n + e.amount, 0) + half * 2
+  const exact = taxable + extras.reduce((n, e) => n + e.amount, 0) + half * 2
   const total = Math.round(exact / 100) * 100
 
   const add = (match: (p: Payment) => boolean) => payments.filter(match).reduce((n, p) => n + p.amount, 0)
@@ -402,7 +527,7 @@ export function calculateBill(stay: StayPrice, allCharges: Charge[], allPayments
   return {
     nights,
     room: stay.pricePerNight * nights,
-    discount: stay.discountPerNight * nights,
+    discount,
     extraBed: stay.extraBedPerNight * nights,
     roomGstRate: rate,
     roomGst: roomHalf * 2,
@@ -735,6 +860,12 @@ export function changeStay(
   const clash = findClash(data, next.unitId, from, next.checkOut, booking.id)
   if (clash) return refuse(clashReason(data, clash))
 
+  // An amount agreed for more nights cannot be above the limit for fewer
+  if (next.discountInAll && nightsBetween(next.checkIn, next.checkOut) < nightsBetween(booking.checkIn, booking.checkOut)) {
+    const most = Math.floor((next.pricePerNight * nightsBetween(next.checkIn, next.checkOut) * data.settings.discountLimit) / 100)
+    next.discountInAll = Math.min(next.discountInAll, most) || undefined
+  }
+
   const moved = next.unitId !== booking.unitId
   if (moved && booking.status === 'Checked-in') {
     const refusal = roomRefusal(data, next.unitId)
@@ -745,7 +876,9 @@ export function changeStay(
   return done(withBooking(data, next))
 }
 
-export type BookingEdit = Pick<Booking, 'adults' | 'children' | 'mealPlan' | 'discountPerNight' | 'source'> & {
+export type BookingEdit = Pick<Booking, 'adults' | 'children' | 'mealPlan' | 'discountPerNight' | 'discountInAll' | 'source'> & {
+  /** Used in place of `discountPerNight`, so it is right after a change of meals too. */
+  discountPercent?: number
   extraBed: boolean
   requests: string
 }
@@ -770,9 +903,12 @@ export function editBooking(data: Data, bookingId: string, edit: BookingEdit): R
   const change = edit.mealPlan === booking.mealPlan ? 0 : edit.mealPlan === 'With breakfast' ? breakfast : -breakfast
   const pricePerNight = booking.pricePerNight + change
   if (!isPositive(pricePerNight)) return refuse('This meal plan does not suit the agreed price')
-  if (change || edit.discountPerNight !== booking.discountPerNight) {
-    const refusal = discountRefusal(pricePerNight, edit.discountPerNight, data.settings.discountLimit)
-    if (refusal) return refuse(refusal === 'Needs manager approval' ? `The discount is above ${data.settings.discountLimit}% of the price` : refusal)
+  const nights = nightsBetween(booking.checkIn, booking.checkOut)
+  const discountPerNight = edit.discountPercent === undefined ? edit.discountPerNight : percentOf(pricePerNight, edit.discountPercent)
+  const discountInAll = edit.discountInAll || undefined
+  if (change || discountPerNight !== booking.discountPerNight || discountInAll !== booking.discountInAll) {
+    const refusal = discountRefusal(pricePerNight * nights, discountPerNight * nights + (discountInAll ?? 0), data.settings.discountLimit)
+    if (refusal) return refuse(refusal)
   }
   return done(
     withBooking(data, {
@@ -782,11 +918,29 @@ export function editBooking(data: Data, bookingId: string, edit: BookingEdit): R
       mealPlan: edit.mealPlan,
       source: edit.source,
       pricePerNight,
-      discountPerNight: edit.discountPerNight,
+      discountPerNight,
+      ...(discountInAll || booking.discountInAll ? { discountInAll } : {}),
       extraBedPerNight: !edit.extraBed ? 0 : hadBed ? booking.extraBedPerNight : data.settings.extraBedPrice,
       requests: edit.requests.trim() || undefined,
     }),
   )
+}
+
+/** At check-in, when more or fewer adults came than were booked. The price stays. */
+export function addAdult(data: Data, bookingId: string): Result {
+  return withAdults(data, bookingId, 1)
+}
+
+export function removeAdult(data: Data, bookingId: string, adult: number): Result {
+  // Scans are kept by the adult's place in the list, which this would move
+  if (data.idDocuments.some((d) => d.bookingId === bookingId && d.adult >= adult))
+    return refuse('An ID is already scanned for this adult or one after. The owner must delete that scan first')
+  return withAdults(data, bookingId, -1)
+}
+
+function withAdults(data: Data, bookingId: string, more: number): Result {
+  const b = bookingOf(data, bookingId)
+  return editBooking(data, bookingId, { ...b, adults: b.adults + more, extraBed: b.extraBedPerNight > 0, requests: b.requests ?? '' })
 }
 
 /** The last day charged if the guest leaves today: nights stayed, at least one. */
@@ -907,6 +1061,13 @@ export function setTwoSided(data: Data, idType: IdType, on: boolean, role: Role)
   if (!can(role, 'settings')) return ownerOnly('change scanner settings')
   const twoSidedIds = idTypes.filter((t) => (t === idType ? on : data.settings.twoSidedIds.includes(t)))
   return done({ ...data, settings: { ...data.settings, twoSidedIds } })
+}
+
+/** Off while there is no working scanner. Check-in then only asks for the typed ID details. Saved scans stay. */
+export function setScanner(data: Data, on: boolean, role: Role): Result {
+  if (!can(role, 'settings')) return ownerOnly('change scanner settings')
+  const { scannerOff: _, ...settings } = data.settings
+  return done({ ...data, settings: on ? settings : { ...settings, scannerOff: true } })
 }
 
 export function checkOutRefusal(data: Data, bookingId: string): string | null {
@@ -1202,6 +1363,7 @@ export function clearRecords(data: Data, role: Role, practice = false): Result {
     log: [],
     units: data.units.map(({ id, roomTypeId, specIds }) => ({ id, roomTypeId, specIds, clean: true })),
     repairBlocks: [],
+    jobs: [],
     guests: [],
     bookings: [],
     guestIds: [],

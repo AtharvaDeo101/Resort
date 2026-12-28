@@ -23,10 +23,12 @@ import {
   addDays,
   type Bill,
   checkGuestDetails,
+  type DiscountKind,
   discountRefusal,
   findClash,
   money,
   occupant,
+  parsePercent,
   parseRupees,
   roomHolds,
   roomRefusal,
@@ -57,7 +59,7 @@ const startForm = ({ data, params }: Pick<ScreenProps, 'data' | 'params'>) => {
     address: '',
     gstin: '',
     notes: '',
-    adults: 2,
+    adults: 1,
     children: 0,
     checkIn,
     checkOut: addDays(checkIn, 1),
@@ -67,6 +69,7 @@ const startForm = ({ data, params }: Pick<ScreenProps, 'data' | 'params'>) => {
     unitIds: data.units.some((u) => u.id === params.unit) ? [params.unit] : ([] as string[]),
     quantities: {} as Record<string, number>,
     extraBeds: [] as string[],
+    discountIn: 'Amount' as DiscountKind,
     discount: '',
     requests: '',
     advance: '',
@@ -124,7 +127,8 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
   const matches = isGuestMobile(mobile) ? guestsByMobile(data, mobile) : []
   const guest = form.isNew ? undefined : (matches.find((g) => g.id === form.guestId) ?? (matches.length === 1 ? matches[0] : undefined))
 
-  const discount = form.discount.trim() === '' ? 0 : parseRupees(form.discount)
+  const byPercent = form.discountIn === 'Percentage'
+  const discount = form.discount.trim() === '' ? 0 : byPercent ? parsePercent(form.discount) : parseRupees(form.discount)
   const advance = form.advance.trim() === '' ? 0 : parseRupees(form.advance)
   const { email, address, gstin, notes } = form
   const typed: Stay = {
@@ -132,7 +136,8 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
     guestId: guest?.id,
     name: guest ? '' : form.name,
     details: { email, address, gstin, notes },
-    discountPerNight: discount ?? 0,
+    discountPerNight: 0,
+    ...(byPercent ? { discountPercent: discount ?? 0 } : { discountInAll: discount ?? 0 }),
     // No food: a booking started before it was taken off this page may still hold some
     extras: extras.filter((e) => !e.food).map((extra) => ({ extra, quantity: form.quantities[extra.name] ?? 0 })),
     advance: advance ? { amount: advance, mode: form.mode, reference: form.mode === 'Cash' ? '' : form.reference } : null,
@@ -149,6 +154,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
     form.unitIds.every((id) => data.units.some((u) => u.id === id) && !findClash(data, id, form.checkIn, checkOut))
   const priced = !badDates && form.unitIds.length > 0 && freeUntil(form.checkOut)
   const bills = priced ? splitStay(data, stay).map((room) => previewBill(data, room)) : []
+  const roomPrice = bills.reduce((n, b) => n + b.room, 0)
 
   /** Why this step is not finished, or null when it is. */
   const problem = (index: number): string | null => {
@@ -170,12 +176,9 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
     }
     if (index === 2) return roomsRefusal(data, stay)
     if (index === 3) {
-      if (discount === null) return 'Enter the discount in rupees'
-      for (const bill of bills) {
-        const refusal = discountRefusal(bill.room / bill.nights, discount, discountLimit)
-        if (refusal) return `Discount: ${refusal.toLowerCase()}`
-      }
-      return null
+      if (discount === null) return byPercent ? 'Enter the discount as a number from 0 to 100' : 'Enter the discount in rupees'
+      // The rooms share an amount fairly, so together they are within the limit when each one is
+      return discountRefusal(roomPrice, bills.reduce((n, b) => n + b.discount, 0), discountLimit)
     }
     return advance === null ? 'Enter the advance in rupees' : null
   }
@@ -279,7 +282,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
             {step === 0 && <GuestStep {...shared} save={save} guest={guest} matches={matches} largest={largest} />}
             {step === 1 && <DetailsStep {...shared} badDates={form.checkOut ? badDates : null} />}
             {step === 2 && <RoomStep {...shared} filters={filters} setFilters={setFilters} />}
-            {step === 3 && <ServicesStep {...shared} />}
+            {step === 3 && <ServicesStep {...shared} price={bills.length ? roomPrice : undefined} />}
             {step === last && <SummaryStep {...shared} guest={guest} stay={stay} bills={bills} edit={show} />}
             {/* Stays in view beside a long list of rooms, above the menu on a phone */}
             <div className="sticky bottom-[calc(3.75rem+env(safe-area-inset-bottom))] z-10 space-y-2 rounded-xl border border-stone-200 bg-white p-3 shadow-box md:bottom-3">

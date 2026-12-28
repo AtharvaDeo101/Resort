@@ -3,10 +3,11 @@ import { before, test } from 'node:test'
 import { allRecords, type Change, changedRecords, type Loaded, toData, withChanges } from '../src/records.ts'
 import {
   addCharge, addDays, addPayment, billFor, blockForRepair, cancelBooking, changeStay, chargeOverstay, checkIn, checkOut, checkOutRooms, clearRecords, correctEntry,
-  decideCorrection, decideRefund, editBooking, endRepair, leaveEarly, markRoom, payRooms, recordStock, removeUnit, requestRefund, type Result, saveSettings, startCleaning,
-  waiveOverstay,
+  decideCorrection, decideRefund, dropJob, editBooking, endRepair, giveJob, leaveEarly, markRoom, moveRepair, payRooms, recordStock, removeUnit, requestRefund, type Result, saveSettings, startCleaning, startJob,
+  setScanner, waiveOverstay,
 } from '../src/rules.ts'
 import { createStay } from '../src/newBooking.ts'
+import { propertyOf, saveLayout } from '../src/property.ts'
 import { sampleData } from '../src/sample.ts'
 import type { Booking, Charge, Data, Payment, Role } from '../src/types.ts'
 import { localDatabase } from './local.ts'
@@ -101,7 +102,10 @@ test('a receptionist does the daily work, and only what changed is sent on', asy
 test('the server itself keeps a receptionist out of the owner’s work', async () => {
   await fresh()
   const d = await open(desk)
-  assert.deepEqual([d.staff, d.attendance, d.log], [[], [], []])
+  assert.deepEqual([d.attendance, d.log], [[], []])
+  // Who works here is needed to give out cleaning, but not their numbers
+  assert.ok(d.staff.length && d.staff.every((s) => s.name && s.mobile === ''))
+  assert.ok((await open(owner)).staff.every((s) => s.mobile))
   const asOwner: Role = 'Owner'
   const tries: [Data | Result, RegExp][] = [
     [saveSettings(d, { ...d.settings, discountLimit: 90 }, d.roomTypes, asOwner), /Only the owner/],
@@ -266,7 +270,7 @@ test('the server works out every bill exactly as the app does', async () => {
   for (let i = 0; i < 150; i++) {
     const b: Booking = {
       ...d.bookings[0], id: `T${i}`, status: (['Checked-in', 'Checked-out', 'Cancelled'] as const)[random(3)], checkOut: addDays(d.bookings[0].checkIn, 1 + random(9)),
-      pricePerNight: 100000 + random(1500000), discountPerNight: random(90000), extraBedPerNight: random(2) * 123456,
+      pricePerNight: 100000 + random(1500000), discountPerNight: random(90000), ...(random(2) ? { discountInAll: 1 + random(9000) } : {}), extraBedPerNight: random(2) * 123456,
       closed: random(2) ? { date: today, gst: { roomGstLow: random(13), roomGstHigh: random(29), roomGstLimit: 600000 } } : undefined,
     }
     const correction = () => (random(4) ? {} : { correction: { state: random(2) ? ('Approved' as const) : ('Requested' as const), reason: 'x' } })
@@ -297,6 +301,9 @@ test('a computer that sends its own prices, bills or numbers is refused, whoever
     [[booking(here, { pricePerNight: 100 })], /agreed price/],
     [[booking(next, { discountPerNight: next.pricePerNight - 100 })], /discount is above/],
     [[booking(next, { discountPerNight: -100 })], /discount/],
+    [[booking(next, { discountInAll: next.pricePerNight * 40 })], /discount is above/],
+    [[booking(next, { discountInAll: -100 })], /discount/],
+    [[booking(next, { discountInAll: 0.5 })], /discount/],
     [[booking(here, { extraBedPerNight: 100 })], /extra bed/],
     [[booking(next, { guestId: 'g1x' })], /not complete/],
     [[booking(here, { status: 'Checked-out', closed: { date: today, gst, invoiceNo: 'SR/26-27/9999' } })], /settled/],
@@ -427,4 +434,86 @@ test('invoice numbers go on after a fresh start', async () => {
   const id = last(now.bookings).id
   now = await steps(desk, today, (x) => checkIn(x, id, ids(1)), (x) => leaveEarly(x, id), (x) => ({ ok: true, data: pay(x, id) }), (x) => checkOut(x, id))
   assert.equal(last(now.bookings).closed!.invoiceNo, `SR/26-27/${String(used + 1).padStart(4, '0')}`)
+})
+
+test('only the owner can switch the ID scanner off, both computers follow, and the log says so', async () => {
+  await fresh()
+  const d = await open(desk)
+  await assert.rejects(save(desk, d, must(setScanner(d, false, 'Owner'))), /Only the owner/)
+  await save(owner, d, must(setScanner(d, false, 'Owner')))
+  const off = await open(desk)
+  assert.equal(off.settings.scannerOff, true)
+  assert.equal((await open(owner)).log.at(-1)?.text, 'ID scanning switched off')
+  await save(owner, off, must(setScanner(off, true, 'Owner')))
+  const on = await open(desk)
+  assert.equal(on.settings.scannerOff, undefined)
+  assert.equal((await open(owner)).log.at(-1)?.text, 'ID scanning switched on')
+})
+
+test('only the owner can lay out the building, and a food order from two dishes goes through together', async () => {
+  await fresh()
+  const d = await open(desk)
+  const next = must(saveLayout(d, propertyOf(d), 'Owner'))
+  await assert.rejects(save(desk, d, next), /Only the owner/)
+  await save(owner, d, next)
+  const seen = await open(desk)
+  assert.deepEqual(seen.settings.layout, next.settings.layout)
+  const { id } = housed(seen)
+  const lunch = must(addCharge(seen, id, { description: 'Lunch × 2', amount: 100000, gstRate: 18 }))
+  await save(desk, seen, must(addCharge(lunch, id, { description: 'Dinner', amount: 60000, gstRate: 18 })))
+  assert.equal((await open(owner)).charges.length, seen.charges.length + 2)
+})
+
+test('cleaning and repairs: a receptionist gives them out, and finished work stays as it was', async () => {
+  await fresh()
+  // The server has its own day here
+  const at = `${today}T05:00:00.000Z`
+  let d = await open(desk)
+  const step = async (next: Result) => {
+    await save(desk, d, must(next))
+    d = await open(desk)
+  }
+  await step(giveJob(d, '204', 'e4', at))
+  await step(startCleaning(d, '204', at))
+  await step(markRoom(d, '204', true, at))
+  assert.ok(d.jobs[0].started && d.jobs[0].finished)
+  await step(giveJob(d, '206', 'e8', at))
+  await step(startJob(d, '206', at))
+  await step(moveRepair(d, 'r1', addDays(today, 5)))
+  await step(dropJob(d, '206'))
+  assert.equal(d.jobs.length, 1)
+  await step(giveJob(d, '206', 'e8', at))
+  await step(endRepair(d, 'r1', at))
+  assert.ok(d.repairBlocks[0].done && d.jobs.every((j) => j.finished))
+  const log = (await open(owner)).log.map((l) => l.text)
+  for (const line of ['Cleaning of 204 given to Mangal Shinde', 'Cleaning of 204 started by Mangal Shinde', 'Cleaning of 204 finished by Mangal Shinde', 'Repair of 206 taken back', 'Repair of 206 ended']) assert.ok(log.includes(line), line)
+  await assert.rejects(save(desk, d, { ...d, jobs: d.jobs.map((j) => ({ ...j, staffId: 'e5' })) }), /finished/)
+  await assert.rejects(save(desk, d, { ...d, jobs: [] }), /finished/)
+  await assert.rejects(save(desk, d, { ...d, jobs: [...d.jobs, { id: 'x', kind: 'Cleaning', unitId: '106', staffId: 'nobody', given: at }] }), /staff list/)
+})
+
+test('two computers cannot give out the same work', async () => {
+  await fresh()
+  const [one, two] = [await open(desk), await open(owner)]
+  await save(desk, one, must(giveJob(one, '204', 'e4', `${today}T05:00:00.000Z`)))
+  await assert.rejects(save(owner, two, must(giveJob(two, '204', 'e5', `${today}T05:01:00.000Z`))), /moment ago|changed/)
+})
+
+test('an amount off the whole stay is saved, shared, capped and logged', async () => {
+  await fresh()
+  let d = await open(desk)
+  const step = async (next: Result) => {
+    await save(desk, d, must(next))
+    d = await open(desk)
+  }
+  await step(createStay(d, { ...stay('E9'), rooms: 2, unitIds: ['E9', 'E10'], adults: 2, discountInAll: 100001 }))
+  const [one, two] = d.bookings.slice(-2)
+  assert.equal(one.discountInAll! + two.discountInAll!, 100001)
+  await step(createStay(d, { ...stay('E11', 'Other Guest'), mobile: '5550007778', discountPercent: 15 }))
+  await step(createStay(d, { ...stay('E12', 'Third Guest'), mobile: '5550007779', discountInAll: 60000 }))
+  const { id, checkIn } = d.bookings.at(-1)!
+  await assert.rejects(save(desk, d, { ...d, bookings: d.bookings.map((b) => (b.id === id ? { ...b, checkOut: addDays(checkIn, 1), discountInAll: b.pricePerNight } : b)) }), /discount is above/)
+  await step(changeStay(d, id, { checkOut: addDays(checkIn, 1) }))
+  const log = (await open(owner)).log.map((l) => l.text)
+  assert.ok(log.some((l) => /Third Guest: booked .*discount ₹600 in all/.test(l)), log.slice(-4).join(' | '))
 })

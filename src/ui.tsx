@@ -1,9 +1,11 @@
 // Shared look for every screen: buttons, fields, cards, labels and pop-ups.
 // Buttons and fields are at least 44 px high so they work on a phone.
 
-import { type ComponentProps, type ReactNode, useContext, useEffect, useRef } from 'react'
+import { type ChangeEvent, type ComponentProps, type ReactNode, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { BesideTitle } from './besideTitle.ts'
-import type { RoomState, RoomStatus } from './rules.ts'
+import type { Look } from './property.ts'
+import { lookStyle } from './roomLook.ts'
+import { parseRupees, type RoomState, type RoomStatus, rupeesInWords, withCommas } from './rules.ts'
 
 const buttonStyles = {
   primary: 'bg-secondary font-semibold text-primary-dark hover:bg-secondary-dark',
@@ -38,6 +40,52 @@ const control =
   'min-h-11 w-full min-w-0 rounded-lg border border-stone-300 bg-white px-3 text-base text-stone-900 focus-visible:outline-2 focus-visible:outline-primary'
 
 export const Input = (props: ComponentProps<'input'>) => <input className={control} {...props} />
+
+type MoneyInputProps = Omit<ComponentProps<'input'>, 'value' | 'onChange'> & { value: string; onChange: (value: string) => void }
+
+/** For every amount: puts in the commas while typing, and says the amount in words below. `onChange` gives it without commas. */
+export function MoneyInput({ value, onChange, ...rest }: MoneyInputProps) {
+  const input = useRef<HTMLInputElement>(null)
+  const words = useId()
+  // How much of the amount, commas aside, is before the cursor. A new object each time, so it is always put back.
+  const [cursor, setCursor] = useState<{ after: number }>()
+  const shown = withCommas(value)
+  const amount = parseRupees(shown)
+
+  useLayoutEffect(() => {
+    if (!cursor || !input.current) return
+    const { value: text } = input.current
+    let at = 0
+    for (let left = cursor.after; left > 0 && at < text.length; at++) if (text[at] !== ',') left--
+    input.current.setSelectionRange(at, at)
+  }, [cursor])
+
+  const type = (e: ChangeEvent<HTMLInputElement>) => {
+    const plain = (text: string) => text.replace(/[^\d.]/g, '')
+    const { value: text, selectionStart } = e.target
+    const at = selectionStart ?? text.length
+    let [before, after] = [plain(text.slice(0, at)), plain(text.slice(at))]
+    // Only a comma was deleted, so the digit beside it goes instead
+    if (before + after === plain(shown) && text.length < shown.length) {
+      if ((e.nativeEvent as InputEvent).inputType === 'deleteContentForward') after = after.slice(1)
+      else before = before.slice(0, -1)
+    }
+    const next = withCommas(before + after).replaceAll(',', '')
+    onChange(next)
+    // Zeros dropped from the front move it back
+    setCursor({ after: Math.max(0, before.length - Math.max(0, before.length + after.length - next.length)) })
+  }
+
+  return (
+    <>
+      <input ref={input} className={control} inputMode="decimal" autoComplete="off" aria-describedby={words} {...rest} value={shown} onChange={type} />
+      {/* Hidden from the box's name, and read out as its description */}
+      <span id={words} aria-hidden className="mt-1 block text-sm font-medium text-red-700 empty:hidden">
+        {amount !== null && rupeesInWords(amount)}
+      </span>
+    </>
+  )
+}
 
 export function Select({ options, ...rest }: ComponentProps<'select'> & { options: readonly string[] }) {
   return (
@@ -132,6 +180,17 @@ const roomTones = {
 
 /** The same colour for a status on every screen. */
 export const RoomLabel = ({ state }: { state: RoomState | RoomStatus }) => <Label tone={roomTones[state]}>{state}</Label>
+
+/** A room's status in the 3D and floor views. */
+export function LookLabel({ look }: { look: Look }) {
+  const { colour, ink, Icon } = lookStyle[look]
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-sm font-semibold whitespace-nowrap" style={{ background: colour, color: ink }}>
+      <Icon aria-hidden className="size-4 shrink-0" />
+      {look}
+    </span>
+  )
+}
 
 /** A room's specifications, e.g. Pool View. Nothing when it has none. */
 export function Specs({ names }: { names: string[] }) {

@@ -1,6 +1,7 @@
+import { Building2, CalendarDays, LayoutGrid, Palmtree, Rotate3d } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { Ticks } from '../filters.tsx'
-import { roomBox } from '../roomLook.ts'
+import { blueLook, draws3d, roomBox } from '../roomLook.ts'
 import {
   addDays,
   blockForRepair,
@@ -22,8 +23,64 @@ import {
 import type { Unit } from '../types.ts'
 import { Button, ErrorNote, Field, Input, Page, Popup, PopupButtons, RoomLabel, Specs } from '../ui.tsx'
 import { type ScreenProps, useAction } from './props.ts'
+import RoomViews from './RoomViews.tsx'
+
+const views = [
+  { id: '3d', name: '3D view of Room', Icon: Rotate3d },
+  { id: 'grid', name: 'Grid view', Icon: LayoutGrid },
+  { id: 'floors', name: 'Floor view', Icon: Building2 },
+] as const
+type View = (typeof views)[number]['id']
+
+/** Remembered on this computer, so each desk keeps the view it likes. */
+const viewKey = 'sagar-rooms-view'
 
 export default function Rooms(props: ScreenProps) {
+  const { params, go } = props
+  const [can3d, setCan3d] = useState(draws3d)
+  const [view, setView] = useState<View>(() => {
+    // A link to one status or room, such as from Home, is to the grid
+    if (params.status || params.room) return 'grid'
+    const kept = views.find((v) => v.id === localStorage.getItem(viewKey))?.id
+    // Too many rooms to tell apart in 3D on a phone, unless it was chosen there
+    return kept ?? (matchMedia('(min-width: 48rem)').matches ? '3d' : 'grid')
+  })
+  const choose = (next: View) => {
+    localStorage.setItem(viewKey, next)
+    setView(next)
+  }
+  const now = view === '3d' && !can3d ? 'grid' : view
+  const tab = 'flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 font-medium text-stone-700 hover:bg-stone-100 aria-pressed:bg-primary aria-pressed:text-white'
+  return (
+    <Page
+      wide
+      title="Room status"
+      aside={
+        <div style={blueLook} role="group" aria-label="How to show the rooms" className="grid w-full grid-cols-2 gap-1 rounded-xl border border-stone-200 bg-white p-1 shadow-box sm:flex sm:w-auto">
+          <button type="button" disabled={!can3d} onClick={() => go('resort')} className={`${tab} disabled:cursor-not-allowed disabled:opacity-50`}>
+            <Palmtree aria-hidden className="size-5 shrink-0" />
+            3D resort
+          </button>
+          {views.map(({ id, name, Icon }) => (
+            <button key={id} type="button" aria-pressed={now === id} disabled={id === '3d' && !can3d} onClick={() => choose(id)} className={`${tab} disabled:cursor-not-allowed disabled:opacity-50`}>
+              <Icon aria-hidden className="size-5 shrink-0" />
+              {name}
+            </button>
+          ))}
+          <button type="button" onClick={() => go('calendar')} className={tab}>
+            <CalendarDays aria-hidden className="size-5 shrink-0" />
+            Booking calendar
+          </button>
+        </div>
+      }
+    >
+      {!can3d && <p className="rounded-lg bg-stone-200 px-3 py-2">This computer cannot show the 3D view, so the rooms are shown as a grid. Everything else works the same.</p>}
+      {now === 'grid' ? <RoomGrid {...props} /> : <RoomViews {...props} view={now} onFail={() => setCan3d(false)} />}
+    </Page>
+  )
+}
+
+function RoomGrid(props: ScreenProps) {
   const { data, save, params } = props
   const [blocking, setBlocking] = useState<string | null>(null)
   const count = (status: RoomStatus) => data.units.filter((u) => hasStatus(data, u.id, status)).length
@@ -44,7 +101,10 @@ export default function Rooms(props: ScreenProps) {
   )
 
   return (
-    <Page wide title="Room status" aside={<span role="status">Showing {shown.length} of {data.units.length} rooms</span>}>
+    <>
+      <p role="status" className="text-right">
+        Showing {shown.length} of {data.units.length} rooms
+      </p>
       <div role="group" aria-label="Show rooms by status" className="flex flex-wrap gap-2">
         {roomStatuses.map((status) => (
           <button
@@ -128,7 +188,7 @@ export default function Rooms(props: ScreenProps) {
         </div>
       </div>
       {blocking && <BlockPopup data={data} save={save} unitId={blocking} onClose={() => setBlocking(null)} />}
-    </Page>
+    </>
   )
 }
 

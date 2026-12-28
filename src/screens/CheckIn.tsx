@@ -1,8 +1,10 @@
 import { type FormEvent, useState } from 'react'
+import AnimatedList from '@/components/react-bits/animated-list.tsx'
 import { GuestListPage } from '../filters.tsx'
 import { type PastId, pastIds } from '../guests.ts'
 import { IdDocuments, ScanPopup } from '../IdScan.tsx'
 import {
+  addAdult,
   addPayment,
   billFor,
   changeStay,
@@ -16,6 +18,7 @@ import {
   money,
   occupant,
   parseRupees,
+  removeAdult,
   requiredSides,
   roomState,
   roomTypeOf,
@@ -24,7 +27,7 @@ import {
   specsOf,
 } from '../rules.ts'
 import type { Booking, IdType, PaymentMode, ScreenProps } from '../types.ts'
-import { Button, Card, ErrorNote, Field, Input, Label, Page, RoomLabel, Select, Specs } from '../ui.tsx'
+import { Button, Card, ErrorNote, Field, Input, Label, MoneyInput, Page, RoomLabel, Select, Specs } from '../ui.tsx'
 import { useAction } from './props.ts'
 
 const modes: PaymentMode[] = ['Cash', 'UPI', 'Card', 'Bank']
@@ -194,11 +197,13 @@ const scansOf = ({ data, booking: b }: Pick<ScreenProps, 'data'> & { booking: Bo
 function ScannedIds(props: ScreenProps & { booking: Booking }) {
   const { data, role, save, booking: b } = props
   const [scanning, setScanning] = useState<number>()
+  const scanner = !data.settings.scannerOff
+  if (!scanner && !data.idDocuments.some((d) => d.bookingId === b.id)) return null
   const given = data.guestIds.filter((g) => g.bookingId === b.id)
   const nameOf = (adult: number) => given[adult]?.name ?? (adult === 0 ? guestName(data, b.guestId) : '')
   return (
     <Card title="Scanned IDs">
-      <ul className="divide-y divide-stone-200">
+      <AnimatedList>
         {Array.from({ length: b.adults }, (_, i) => (
           <li key={i} className="py-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -206,14 +211,16 @@ function ScannedIds(props: ScreenProps & { booking: Booking }) {
                 Adult {i + 1}
                 {nameOf(i) && `, ${nameOf(i)}`}
               </span>
-              <Button aria-label={`Scan ID of adult ${i + 1}`} onClick={() => setScanning(i)}>
-                Scan ID
-              </Button>
+              {scanner && (
+                <Button aria-label={`Scan ID of adult ${i + 1}`} onClick={() => setScanning(i)}>
+                  Scan ID
+                </Button>
+              )}
             </div>
             <IdDocuments data={data} role={role} save={save} documents={scansOf(props, i)} />
           </li>
         ))}
-      </ul>
+      </AnimatedList>
       {scanning !== undefined && (
         <ScanPopup
           data={data}
@@ -257,6 +264,13 @@ function IdForm({ data, role, save, booking: b, blocked }: ScreenProps & { booki
     action.setError('')
     setIds(ids.map((id, i) => (i === index ? { ...id, ...next } : id)))
   }
+  // Saved at once, so a scan always has an adult to belong to
+  const add = async () => {
+    if (await action.run(addAdult(data, b.id))) setIds((now) => [...now, { name: '', idType: 'Aadhaar', last4: '' }])
+  }
+  const remove = async (index: number) => {
+    if (await action.run(removeAdult(data, b.id, index))) setIds((now) => now.filter((_, i) => i !== index))
+  }
   const submit = (e: FormEvent) => {
     e.preventDefault()
     action.run(checkIn(data, b.id, ids))
@@ -264,6 +278,7 @@ function IdForm({ data, role, save, booking: b, blocked }: ScreenProps & { booki
   return (
     <Card title="ID for each adult">
       <form onSubmit={submit} className="space-y-4">
+        {data.settings.scannerOff && <p className="text-sm text-stone-600">ID scanning is switched off. Look at each ID and type its details here.</p>}
         {ids.map((id, i) => (
           <fieldset key={i}>
             <legend className="mb-1 font-medium text-stone-900">Adult {i + 1}</legend>
@@ -303,15 +318,25 @@ function IdForm({ data, role, save, booking: b, blocked }: ScreenProps & { booki
             )}
             <IdDocuments data={data} role={role} save={save} documents={scansOf({ data, booking: b }, i)} />
             <div className="mt-2 flex flex-wrap gap-2">
-              <Button aria-label={`Scan ID of adult ${i + 1}`} onClick={() => setScanning(i)}>
-                Scan ID
-              </Button>
+              {!data.settings.scannerOff && (
+                <Button aria-label={`Scan ID of adult ${i + 1}`} onClick={() => setScanning(i)}>
+                  Scan ID
+                </Button>
+              )}
               {knownAs(id)?.scan && scansOf({ data, booking: b }, i).length === 0 && (
                 <Button onClick={() => reuseScan(knownAs(id)!, i)}>Use the scan from {shortDate(knownAs(id)!.scan!.date)}</Button>
+              )}
+              {i > 0 && (
+                <Button look="danger" aria-label={`Remove adult ${i + 1}`} onClick={() => remove(i)}>
+                  Not staying, remove
+                </Button>
               )}
             </div>
           </fieldset>
         ))}
+        <Button className="w-full" onClick={add}>
+          Add another adult
+        </Button>
         <ErrorNote>{action.error}</ErrorNote>
         <Button type="submit" look="primary" className="w-full" disabled={blocked}>
           {blocked ? 'Room not ready' : 'Complete check-in'}
@@ -351,7 +376,7 @@ function PaymentForm({ data, save, booking: b, balance }: ScreenProps & { bookin
       <form onSubmit={submit} className="space-y-3">
         <div className="grid grid-cols-2 gap-3">
           <Field label="Amount (₹)">
-            <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <MoneyInput value={amount} onChange={setAmount} />
           </Field>
           <Field label="Mode">
             <Select options={modes} value={mode} onChange={(e) => setMode(e.target.value as PaymentMode)} />

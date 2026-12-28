@@ -30,7 +30,7 @@ create or replace function private.day(p text) returns date language sql immutab
 $$ select make_date(split_part(p, '-', 1)::int, split_part(p, '-', 2)::int, split_part(p, '-', 3)::int) $$;
 
 create table if not exists private.records (
-  kind text not null check (kind in ('settings', 'roomTypes', 'roomSpecs', 'units', 'repairBlocks', 'guests', 'bookings', 'guestIds',
+  kind text not null check (kind in ('settings', 'roomTypes', 'roomSpecs', 'units', 'repairBlocks', 'jobs', 'guests', 'bookings', 'guestIds',
     'idDocuments', 'charges', 'payments', 'stockItems', 'stockMovements', 'staff', 'attendance')),
   id text not null,
   /* Empty once deleted. The row stays, so other computers learn that it went. */
@@ -48,6 +48,10 @@ create table if not exists private.records (
     daterange(private.day(body ->> 'checkIn'), private.day(body ->> 'checkOut')) with &&
   ) where (kind = 'bookings' and body is not null and body ->> 'status' in ('Confirmed', 'Checked-in')) deferrable initially deferred
 );
+/* A database set up before a kind was added gets it here. */
+alter table private.records drop constraint if exists records_kind_check;
+alter table private.records add constraint records_kind_check check (kind in ('settings', 'roomTypes', 'roomSpecs', 'units', 'repairBlocks', 'jobs', 'guests',
+  'bookings', 'guestIds', 'idDocuments', 'charges', 'payments', 'stockItems', 'stockMovements', 'staff', 'attendance'));
 create index if not exists records_revision on private.records (revision);
 create index if not exists records_parent on private.records (parent);
 
@@ -97,10 +101,12 @@ begin
     'name', me.name,
     'role', me.role,
     'records', (
-      select coalesce(jsonb_agg(jsonb_build_array(r.kind, r.id, r.body) order by r.position), '[]')
+      -- A receptionist gives out cleaning and repairs, so sees who works here, but not their mobile numbers
+      select coalesce(jsonb_agg(jsonb_build_array(r.kind, r.id,
+        case when r.kind = 'staff' and me.role <> 'Owner' and r.body is not null then r.body || '{"mobile": ""}' else r.body end) order by r.position), '[]')
       from private.records r
       where r.revision > since and r.revision <= latest and (since > 0 or r.body is not null)
-        and (me.role = 'Owner' or r.kind not in ('staff', 'attendance'))
+        and (me.role = 'Owner' or r.kind <> 'attendance')
     ),
     'log', case when me.role = 'Owner' then (
       select coalesce(jsonb_agg(jsonb_build_object('id', a.id, 'at', a.at, 'role', a.role, 'name', a.name, 'text', a.text) order by a.id), '[]')
@@ -138,8 +144,9 @@ language plpgsql stable set search_path = '' as $$
 declare
   s jsonb := private.settings() || coalesce(b #> '{closed,gst}', '{}');
   nights int := case when b ->> 'status' in ('Cancelled', 'No-show') then 0 else private.day(b ->> 'checkOut') - private.day(b ->> 'checkIn') end;
-  per_night numeric := (b ->> 'pricePerNight')::numeric - (b ->> 'discountPerNight')::numeric + (b ->> 'extraBedPerNight')::numeric;
-  rate numeric := (case when per_night <= (s ->> 'roomGstLimit')::numeric then s ->> 'roomGstLow' else s ->> 'roomGstHigh' end)::numeric;
+  room numeric := ((b ->> 'pricePerNight')::numeric - (b ->> 'discountPerNight')::numeric + (b ->> 'extraBedPerNight')::numeric) * nights
+    - case when nights = 0 then 0 else coalesce((b ->> 'discountInAll')::numeric, 0) end;
+  rate numeric := (case when room <= (s ->> 'roomGstLimit')::numeric * nights then s ->> 'roomGstLow' else s ->> 'roomGstHigh' end)::numeric;
   extras numeric;
   half numeric;
 begin
@@ -147,8 +154,8 @@ begin
     coalesce(sum(floor((r.body ->> 'amount')::numeric * (r.body ->> 'gstRate')::numeric / 200 + 0.5)), 0)
   into extras, half from private.records r
   where r.kind = 'charges' and r.parent = b ->> 'id' and r.body is not null and r.body #>> '{correction,state}' is distinct from 'Approved';
-  half := half + floor(per_night * nights * rate / 200 + 0.5);
-  total := floor((per_night * nights + extras + half * 2) / 100 + 0.5) * 100;
+  half := half + floor(room * rate / 200 + 0.5);
+  total := floor((room + extras + half * 2) / 100 + 0.5) * 100;
   select total
       - coalesce(sum((r.body ->> 'amount')::numeric) filter (where r.body ->> 'kind' = 'Received'), 0)
       + coalesce(sum((r.body ->> 'amount')::numeric) filter (where r.body ->> 'kind' = 'Refunded' and r.body ->> 'approval' = 'Approved'), 0),
@@ -190,6 +197,8 @@ declare
   meal_cost numeric := (room ->> 'withBreakfastPrice')::numeric - (room ->> 'roomOnlyPrice')::numeric;
   price numeric := (new ->> 'pricePerNight')::numeric;
   discount numeric := (new ->> 'discountPerNight')::numeric;
+  in_all numeric := coalesce((new ->> 'discountInAll')::numeric, 0);
+  nights int := private.day(new ->> 'checkOut') - private.day(new ->> 'checkIn');
   bed numeric := (new ->> 'extraBedPerNight')::numeric;
   old_price numeric := (old ->> 'pricePerNight')::numeric;
   status text := new ->> 'status';
@@ -242,8 +251,11 @@ begin
     end if;
   end if;
 
-  if (old is null or price <> old_price or discount <> (old ->> 'discountPerNight')::numeric) and (
-    price <= 0 or discount < 0 or discount % 1 <> 0 or discount * 100 > price * (s ->> 'discountLimit')::numeric
+  if (old is null or price <> old_price or discount <> (old ->> 'discountPerNight')::numeric or in_all <> coalesce((old ->> 'discountInAll')::numeric, 0)
+    -- An amount agreed for more nights is not kept whole for fewer
+    or in_all > 0 and nights < private.day(old ->> 'checkOut') - private.day(old ->> 'checkIn')) and (
+    price <= 0 or discount < 0 or discount % 1 <> 0 or in_all < 0 or in_all % 1 <> 0
+    or (discount * nights + in_all) * 100 > price * nights * (s ->> 'discountLimit')::numeric
   ) then
     perform private.stop('The discount is above ' || (s ->> 'discountLimit') || '% of the price');
   end if;
@@ -259,6 +271,21 @@ declare
 begin
   if not owner and p_kind in ('settings', 'roomTypes', 'roomSpecs', 'staff', 'attendance', 'stockItems') then
     perform private.stop('Only the owner can change this');
+  end if;
+  if p_kind = 'jobs' then
+    if old ? 'finished' then perform private.stop('This work is finished, so it cannot be changed'); end if;
+    if new is null then return; end if;
+    if coalesce(new ->> 'kind', '') not in ('Cleaning', 'Repair') or private.body_of('units', new ->> 'unitId') is null
+      or not private.is_today(left(new ->> 'given', 10)) and old is null or new ->> 'given' is null
+      or new ? 'finished' and not private.is_today(left(new ->> 'finished', 10))
+      or old is not null and (old ->> 'unitId' <> new ->> 'unitId' or old ->> 'kind' <> new ->> 'kind') then
+      perform private.stop('This work is not complete');
+    end if;
+    if private.body_of('staff', new ->> 'staffId') is null then perform private.stop('This person is not on the staff list'); end if;
+    if exists (select 1 from private.records r where r.kind = 'jobs' and r.id <> p_id and r.body ->> 'unitId' = new ->> 'unitId'
+      and r.body ->> 'kind' = new ->> 'kind' and not r.body ? 'finished') then
+      perform private.stop('Somebody else gave out this work a moment ago, so nothing was saved.', 'changed');
+    end if;
   end if;
   if new is null then
     if p_kind in ('repairBlocks', 'charges') then return; end if; -- charges are checked again in save_changes
@@ -423,7 +450,8 @@ begin
     if old is null then
       return who || 'booked ' || (r ->> 'unitId') || ', ' || private.short_date(r ->> 'checkIn') || ' to ' || private.short_date(r ->> 'checkOut')
         || ', ' || private.rupees(r -> 'pricePerNight') || ' a night'
-        || case when (r ->> 'discountPerNight')::numeric > 0 then ', discount ' || private.rupees(r -> 'discountPerNight') else '' end;
+        || case when (r ->> 'discountPerNight')::numeric > 0 then ', discount ' || private.rupees(r -> 'discountPerNight') || ' a night' else '' end
+        || case when (r ->> 'discountInAll')::numeric > 0 then ', discount ' || private.rupees(r -> 'discountInAll') || ' in all' else '' end;
     end if;
     if old ->> 'status' <> new ->> 'status' then
       return who || lower(new ->> 'status') || coalesce(', invoice ' || (new #>> '{closed,invoiceNo}'), '');
@@ -440,6 +468,8 @@ begin
         'price ' || private.rupees(new -> 'pricePerNight') || ', was ' || private.rupees(old -> 'pricePerNight') end,
       case when old -> 'discountPerNight' <> new -> 'discountPerNight' then
         'discount ' || private.rupees(new -> 'discountPerNight') || ', was ' || private.rupees(old -> 'discountPerNight') end,
+      case when old -> 'discountInAll' is distinct from new -> 'discountInAll' then
+        'discount in all ' || private.rupees(coalesce(new -> 'discountInAll', '0')) || ', was ' || private.rupees(coalesce(old -> 'discountInAll', '0')) end,
       case when old -> 'extraBedPerNight' <> new -> 'extraBedPerNight' then
         case when (new ->> 'extraBedPerNight')::numeric > 0 then 'extra bed added' else 'extra bed removed' end end);
     return who || coalesce(nullif(what, ''), 'booking details changed');
@@ -469,14 +499,22 @@ begin
       when coalesce((new ->> 'cleaning')::boolean, false) then ' being cleaned'
       else ' marked dirty' end;
   when 'repairBlocks' then
-    return case when old is null then (r ->> 'unitId') || ' blocked for repair: ' || coalesce(r ->> 'reason', '') else 'Repair of ' || (r ->> 'unitId') || ' ended' end;
+    return case when old is null then (r ->> 'unitId') || ' blocked for repair: ' || coalesce(r ->> 'reason', '')
+      when new is null or new ? 'done' then 'Repair of ' || (r ->> 'unitId') || ' ended'
+      else 'Repair of ' || (r ->> 'unitId') || ' now ready on ' || (r ->> 'to') end;
+  when 'jobs' then
+    return (r ->> 'kind') || ' of ' || (r ->> 'unitId') || case when new is null then ' taken back'
+      else case when new ? 'finished' then ' finished by ' when new ? 'started' then ' started by ' else ' given to ' end
+        || coalesce(private.body_of('staff', r ->> 'staffId') ->> 'name', 'staff') end;
   when 'stockMovements' then
     return coalesce(private.body_of('stockItems', r ->> 'itemId') ->> 'name', 'Stock') || ': ' || lower(r ->> 'reason') || ', ' || abs((r ->> 'quantity')::numeric);
   when 'stockItems' then return 'Stock item ' || coalesce(r ->> 'name', '') || ' saved';
   when 'staff' then return 'Staff record of ' || coalesce(r ->> 'name', '') || ' saved';
   when 'attendance' then return 'Attendance marked';
   when 'roomSpecs' then return 'Room specifications changed';
-  else return 'Prices, GST or resort settings changed';
+  else return case when old -> 'scannerOff' is distinct from new -> 'scannerOff' and p_kind = 'settings'
+    then 'ID scanning switched ' || case when new ? 'scannerOff' then 'off' else 'on' end
+    else 'Prices, GST or resort settings changed' end;
   end case;
 end $$;
 

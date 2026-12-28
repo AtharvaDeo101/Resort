@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
+import AnimatedList from '@/components/react-bits/animated-list.tsx'
 import { getState } from './data.ts'
 import { loadImage, removeImages, saveImages } from './idImages.ts'
 import { can, idTypes, missingSide, removeIdDocument, requiredSides, saveIdDocument, shortDate, sideName } from './rules.ts'
@@ -266,7 +267,7 @@ export function IdDocuments({ data, role, save, documents, withBooking }: Props 
   if (!documents.length) return null
   return (
     <>
-      <ul className="divide-y divide-stone-200">
+      <AnimatedList>
         {documents.map((d) => (
           <li key={d.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
             <span className="min-w-0 flex-1">
@@ -282,7 +283,7 @@ export function IdDocuments({ data, role, save, documents, withBooking }: Props 
             </Button>
           </li>
         ))}
-      </ul>
+      </AnimatedList>
       {open && <DocumentPopup data={data} role={role} save={save} doc={open} onClose={() => setOpen(undefined)} />}
     </>
   )

@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from 'react'
+import AnimatedList from '@/components/react-bits/animated-list.tsx'
 import { attendanceToday, can, markAttendance, presentCount, saveStaff } from '../rules.ts'
 import type { Staff as Person } from '../types.ts'
 import { Button, ErrorNote, Field, Input, Label, OwnerOnly, Page, Popup, PopupButtons, Select } from '../ui.tsx'
@@ -44,7 +45,7 @@ export default function Staff(props: ScreenProps) {
         present today
       </p>
       <ErrorNote>{action.error}</ErrorNote>
-      <ul className="divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white shadow-box px-4">
+      <AnimatedList>
         {people.map((p) => (
           <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
             <div className="min-w-48 flex-1">
@@ -62,7 +63,7 @@ export default function Staff(props: ScreenProps) {
             </div>
           </li>
         ))}
-      </ul>
+      </AnimatedList>
       {editing && <PersonPopup {...props} person={editing} onClose={() => setEditing(null)} />}
     </Page>
   )

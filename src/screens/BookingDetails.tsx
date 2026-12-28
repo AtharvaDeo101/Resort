@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
+  discountOf,
+  discountPercent,
+  givenAs,
+  parsePercent,
   billFor,
   can,
   cancelRooms,
@@ -16,6 +20,8 @@ import {
   takesExtraBed,
 } from '../rules.ts'
 import type { Booking, BookingSource, MealPlan, PaymentMode, ScreenProps } from '../types.ts'
+import { DiscountInput } from '../DiscountInput.tsx'
+import { MoneyInput } from '../ui.tsx'
 
 const sources: BookingSource[] = ['Walk-in', 'Phone', 'Travel site', 'Agent']
 const meals: MealPlan[] = ['Room only', 'With breakfast']
@@ -49,7 +55,7 @@ export default function BookingDetails({
     adults: String(b.adults),
     children: String(b.children),
     mealPlan: b.mealPlan,
-    discount: String(b.discountPerNight / 100),
+    ...givenAs(b),
     extraBed: b.extraBedPerNight > 0,
     source: b.source,
     requests: b.requests ?? '',
@@ -98,12 +104,16 @@ export default function BookingDetails({
   const submitEdit = async (e: FormEvent) => {
     e.preventDefault()
     const whole = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text) : NaN)
-    const discount = edit.discount.trim() === '' ? 0 : parseRupees(edit.discount)
-    if (discount === null) return setProblem('Enter the discount in rupees')
+    const byPercent = edit.discountIn === 'Percentage'
+    const discount = edit.discount.trim() === '' ? 0 : byPercent ? parsePercent(edit.discount) : parseRupees(edit.discount)
+    if (discount === null) return setProblem(byPercent ? 'Enter the discount as a number from 0 to 100' : 'Enter the discount in rupees')
+    // One that was agreed for each night before stays as it is, until it is changed here
+    const same = edit.discount === start.discount && edit.discountIn === start.discountIn
+    const off = byPercent ? { discountPerNight: 0, discountPercent: discount } : same ? { discountPerNight: b.discountPerNight, discountInAll: b.discountInAll } : { discountPerNight: 0, discountInAll: discount }
     const { mealPlan, extraBed, source, requests } = edit
     setProblem(
       await save(
-        editBooking(data, b.id, { adults: whole(edit.adults), children: whole(edit.children), mealPlan, discountPerNight: discount, extraBed, source, requests }),
+        editBooking(data, b.id, { adults: whole(edit.adults), children: whole(edit.children), mealPlan, ...off, extraBed, source, requests }),
         `${b.id} saved.`,
       ),
     )
@@ -138,7 +148,7 @@ export default function BookingDetails({
           ['Stay', `${shortDate(b.checkIn)} to ${shortDate(b.checkOut)}, ${nights} night${nights === 1 ? '' : 's'}`],
           ['Guests', `${b.adults} adult${b.adults === 1 ? '' : 's'}${b.children ? `, ${b.children} child${b.children === 1 ? '' : 'ren'}` : ''}`],
           ['Plan', `${b.mealPlan}, ${money(b.pricePerNight)} a night before GST`],
-          ...(b.discountPerNight ? [['Discount', `${money(b.discountPerNight)} a night`]] : []),
+          ...(discountOf(b) ? [['Discount', `${money(discountOf(b))} off the stay${discountPercent(b) ? `, ${discountPercent(b)}%` : ''}`]] : []),
           ...(b.extraBedPerNight ? [['Extra bed', `${money(b.extraBedPerNight)} a night`]] : []),
           ['Paid', money(paid)],
           [bill.balance < 0 ? 'To return' : 'Balance', money(Math.abs(bill.balance))],
@@ -230,17 +240,13 @@ export default function BookingDetails({
               Children
               <input inputMode="numeric" className="field w-full min-w-0" value={edit.children} onChange={(e) => change({ children: e.target.value })} />
             </label>
-            <label className="grid min-w-0 gap-1 text-sm">
+            <label className="grid min-w-0 content-start gap-1 text-sm">
               Meals
               <select className="field w-full min-w-0" value={edit.mealPlan} onChange={(e) => change({ mealPlan: e.target.value as MealPlan })}>
                 {meals.map((m) => (
                   <option key={m}>{m}</option>
                 ))}
               </select>
-            </label>
-            <label className="grid min-w-0 gap-1 text-sm">
-              Discount a night (₹)
-              <input inputMode="decimal" className="field w-full min-w-0" value={edit.discount} onChange={(e) => change({ discount: e.target.value })} />
             </label>
             <label className="grid min-w-0 gap-1 text-sm">
               Booking type
@@ -260,6 +266,9 @@ export default function BookingDetails({
               />
               Extra bed{!takesExtraBed(data, b.unitId) && !edit.extraBed && ', does not fit here'}
             </label>
+            <div className="col-span-2">
+              <DiscountInput value={edit} onChange={change} price={edit.mealPlan === b.mealPlan ? b.pricePerNight * nights : undefined} limit={data.settings.discountLimit} />
+            </div>
             <label className="col-span-2 grid gap-1 text-sm">
               Special requests
               <textarea rows={2} className="field w-full py-2" value={edit.requests} onChange={(e) => change({ requests: e.target.value })} />
@@ -302,19 +311,9 @@ export default function BookingDetails({
               <div className="grid grid-cols-2 gap-3">
                 <label className="grid min-w-0 gap-1 text-sm">
                   Refund (₹)
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    required
-                    min={0}
-                    max={held / 100}
-                    step="0.01"
-                    className="field w-full min-w-0"
-                    value={refund}
-                    onChange={(e) => setRefund(e.target.value)}
-                  />
+                  <MoneyInput required value={refund} onChange={setRefund} />
                 </label>
-                <label className="grid min-w-0 gap-1 text-sm">
+                <label className="grid min-w-0 content-start gap-1 text-sm">
                   Refund by
                   <select className="field" value={mode} onChange={(e) => setMode(e.target.value as PaymentMode)}>
                     {(['UPI', 'Cash', 'Card', 'Bank'] satisfies PaymentMode[]).map((m) => (

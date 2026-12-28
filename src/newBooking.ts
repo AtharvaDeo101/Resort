@@ -8,7 +8,9 @@ import {
   discountRefusal,
   findClash,
   type GuestDetails,
+  nightsBetween,
   noExtraBed,
+  percentOf,
   roomHolds,
   takesExtraBed,
   type NewPayment,
@@ -33,6 +35,10 @@ export type NewBooking = {
   mealPlan: MealPlan
   unitId: string
   discountPerNight: Paise
+  /** Used in place of `discountPerNight`, on the price of each room. */
+  discountPercent?: number
+  /** Off the whole booking once, shared by its rooms. */
+  discountInAll?: Paise
   extraBed: boolean
   extras: { extra: Extra; quantity: number }[]
   advance: NewPayment | null
@@ -95,9 +101,11 @@ export function unitRefusal(data: Data, n: NewBooking): string | null {
 
 const priceOf = (data: Data, n: NewBooking) => {
   const type = roomTypeOf(data, n.unitId)
+  const pricePerNight = n.mealPlan === 'With breakfast' ? type.withBreakfastPrice : type.roomOnlyPrice
   return {
-    pricePerNight: n.mealPlan === 'With breakfast' ? type.withBreakfastPrice : type.roomOnlyPrice,
-    discountPerNight: n.discountPerNight,
+    pricePerNight,
+    discountPerNight: n.discountPercent === undefined ? n.discountPerNight : percentOf(pricePerNight, n.discountPercent),
+    ...(n.discountInAll ? { discountInAll: n.discountInAll } : {}),
     extraBedPerNight: n.extraBed ? data.settings.extraBedPrice : 0,
   }
 }
@@ -136,7 +144,8 @@ export function createBooking(data: Data, n: NewBooking): Result {
   const stay = datesRefusal(data, n.checkIn, n.checkOut) ?? unitRefusal(data, n)
   if (stay) return refuse(stay)
   const price = priceOf(data, n)
-  const discount = discountRefusal(price.pricePerNight, price.discountPerNight, data.settings.discountLimit)
+  const nights = nightsBetween(n.checkIn, n.checkOut)
+  const discount = discountRefusal(price.pricePerNight * nights, price.discountPerNight * nights + (price.discountInAll ?? 0), data.settings.discountLimit)
   if (discount) return refuse(discount)
   if (n.advance && previewBill(data, n).balance < 0) return refuse('The advance is more than the whole bill')
 
@@ -214,6 +223,10 @@ export function bedsFor(data: Data, stay: Stay): string[] {
 export function splitStay(data: Data, stay: Stay): NewBooking[] {
   const shared = shareGuests(data, stay.unitIds, stay.adults, stay.children, stay.extraBeds)
   let left = stay.advance?.amount ?? 0
+  // Dearer rooms take more of the discount, so none goes above the limit, and together they come to exactly the amount
+  const prices = stay.unitIds.map((unitId) => priceOf(data, { ...stay, unitId, extraBed: false }).pricePerNight)
+  const upTo = (rooms: number) => prices.slice(0, rooms).reduce((n, p) => n + p, 0)
+  const share = (rooms: number) => Math.floor(((stay.discountInAll ?? 0) * upTo(rooms)) / upTo(prices.length))
   return stay.unitIds.map((unitId, i) => {
     const own = shared?.[i] ?? { adults: stay.adults, children: stay.children }
     const room: NewBooking = {
@@ -222,6 +235,7 @@ export function splitStay(data: Data, stay: Stay): NewBooking[] {
       adults: own.adults,
       children: own.children,
       extraBed: stay.extraBeds.includes(unitId),
+      discountInAll: share(i + 1) - share(i),
       extras: i === 0 ? stay.extras : [],
       advance: null,
     }

@@ -1,6 +1,9 @@
-import { BedDouble, CirclePlus, LogIn, LogOut, type LucideIcon, Sparkles } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { BedDouble, CirclePlus, LogIn, LogOut, type LucideIcon } from 'lucide-react'
+import { type ReactElement, type ReactNode, useContext } from 'react'
 import ActivityTerrain from '@/components/kokonutui/activity-terrain.tsx'
+import AnimatedList from '@/components/react-bits/animated-list.tsx'
+import photo from '../assets/resort.jpg'
+import { BesideTitle } from '../besideTitle.ts'
 import { roomsInUse } from '../calendar.ts'
 import { formatDate } from '../dates.ts'
 import { roomBox } from '../roomLook.ts'
@@ -9,112 +12,79 @@ import {
   can,
   decideCorrection,
   decideRefund,
-  expectedTonight,
   guestName,
   hasStatus,
   markRoom,
   money,
   monthRevenue,
-  occupant,
-  repairToday,
   roomState,
-  roomStatus,
-  roomStatuses,
+  type RoomState,
   type RoomStatus,
   shortDate,
   startCleaning,
   todaySummary,
   type WaitingCorrection,
 } from '../rules.ts'
-import type { Booking, Data, Payment, PaymentMode, ScreenName } from '../types.ts'
-import { Button, Card, ErrorNote, Label, Page, RoomLabel } from '../ui.tsx'
+import type { Payment, PaymentMode } from '../types.ts'
+import { Button, Card, ErrorNote } from '../ui.tsx'
 import { type ScreenProps, useAction } from './props.ts'
 
 const sum = (payments: Payment[]) => payments.reduce((n, p) => n + p.amount, 0)
 const modes: PaymentMode[] = ['Cash', 'UPI', 'Card', 'Bank']
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-const actions: { label: string; icon: LucideIcon; to: ScreenName; details?: Record<string, string>; main?: true }[] = [
-  { label: 'New booking', icon: CirclePlus, to: 'new-booking', main: true },
-  { label: 'Check in guest', icon: LogIn, to: 'check-in' },
-  { label: 'Check out guest', icon: LogOut, to: 'check-out' },
-  { label: 'Update room status', icon: Sparkles, to: 'rooms', details: { status: 'Dirty' } },
-  { label: 'View all rooms', icon: BedDouble, to: 'rooms' },
+/** In words anyone understands on their first day. */
+const roomWords: [RoomStatus, string][] = [
+  ['Available', 'Free to give to a guest'],
+  ['Booked', 'A guest is coming today'],
+  ['Occupied', 'A guest is staying'],
+  ['Dirty', 'Needs cleaning'],
+  ['Cleaning', 'Being cleaned now'],
+  ['Out of order', 'Under repair, do not give'],
 ]
+/** What an arriving guest's room is like. Only a ready one can be checked in to. */
+const readiness: Record<RoomState, string> = {
+  Clean: 'Room is ready',
+  Dirty: 'Room needs cleaning first',
+  Cleaning: 'Room is being cleaned',
+  Occupied: 'Last guest is still in the room',
+  'Out of order': 'Room is under repair, choose another',
+}
+/** A list longer than this ends with a button to the page that has them all. */
+const listed = 5
 
+/** Made for someone new to the job: what to do, today's work, then the rooms. */
 export default function Home({ data, role, save, go }: ScreenProps) {
   const s = todaySummary(data)
   const today = data.settings.demoDate
   const having = (status: RoomStatus) => data.units.filter((u) => hasStatus(data, u.id, status)).length
-  const notReady = data.units.filter((u) => hasStatus(data, u.id, 'Booked') && roomStatus(data, u.id) !== 'Booked').length
-  const share = s.units ? Math.round((s.occupied / s.units) * 100) : 0
   const dues = s.dues.reduce((n, d) => n + d.balance, 0)
-  const neededDirty = s.arrivals.filter((b) => ['Dirty', 'Cleaning'].includes(roomState(data, b.unitId))).length
-  const late = (n: number) => (n ? `${n} late` : '')
-  const lateIn = s.arrivals.filter((b) => b.checkIn < today).length
-  const lateOut = s.departures.filter((b) => b.checkOut < today).length
-  const rooms = (status: RoomStatus) => () => go('rooms', { status })
-
-  // Beside the title on a wide screen, in a row of their own on a smaller one
-  const quickActions = (show: string) => (
-    <nav aria-label="Quick actions" className={`grid-cols-2 gap-2 sm:flex-wrap ${show}`}>
-      {actions.map(({ label, icon: Icon, to, details, main }) => (
-        <Button
-          key={label}
-          look={main ? 'primary' : 'secondary'}
-          className={`inline-flex items-center justify-center gap-2 ${main ? 'max-sm:col-span-2' : 'max-sm:px-2 max-sm:text-sm'}`}
-          onClick={() => go(to, details)}
-        >
-          <Icon aria-hidden className="size-4 shrink-0" />
-          {label}
-        </Button>
-      ))}
-    </nav>
-  )
+  const rings = useContext(BesideTitle)
 
   return (
-    <Page
-      wide
-      title="Home"
-      aside={
-        <>
-          <span className="text-stone-600 sm:mr-auto sm:ml-2">{formatDate(today)}</span>
-          {quickActions('hidden min-[1360px]:flex')}
-        </>
-      }
-    >
-      {quickActions('grid sm:max-[1360px]:flex min-[1360px]:hidden')}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
-        <Stat label="Total rooms" value={s.units} note={having('Out of order') ? `${having('Out of order')} out of order` : ''} edge="border-t-primary" onOpen={() => go('rooms')} />
-        <Stat label="Available" value={having('Available')} note="Ready to sell" edge="border-t-emerald-500" onOpen={rooms('Available')} />
-        <Stat label="Booked" value={having('Booked')} note={notReady ? `${notReady} not ready` : 'Guest to arrive'} urgent={notReady > 0} edge="border-t-violet-500" onOpen={rooms('Booked')} />
-        <Stat label="Occupied" value={having('Occupied')} note={`${count(s.guests, 'guest')}, ${share}% full`} edge="border-t-sky-500" onOpen={rooms('Occupied')} />
-        <Stat
-          label="Dirty"
-          value={having('Dirty')}
-          note={neededDirty ? `${neededDirty} needed today` : ''}
-          urgent={neededDirty > 0}
-          edge="border-t-amber-500"
-          onOpen={rooms('Dirty')}
-        />
-        <Stat label="Being cleaned" value={having('Cleaning')} edge="border-t-cyan-500" onOpen={rooms('Cleaning')} />
-        <Stat
-          label="Check-ins today"
-          value={s.arrivals.length}
-          note={late(lateIn) || `${s.arrived} done`}
-          urgent={lateIn > 0}
-          edge="border-t-secondary"
-          onOpen={() => go('check-in')}
-        />
-        <Stat
-          label="Check-outs today"
-          value={s.departures.length}
-          note={late(lateOut) || `${s.left} done`}
-          urgent={lateOut > 0}
-          edge="border-t-secondary"
-          onOpen={() => go('check-out')}
-        />
-      </div>
+    <div className="mx-auto max-w-7xl space-y-6 p-4 text-stone-800">
+      <section aria-labelledby="start" className="relative rounded-2xl p-4 text-white sm:p-6">
+        {/* Clipped on its own, so the room rings can open past the edge */}
+        <div aria-hidden className="absolute inset-0 overflow-hidden rounded-2xl bg-primary-dark">
+          <img src={photo} alt="" className="size-full object-cover" />
+          <div className="absolute inset-0 bg-linear-to-r from-primary-dark from-45% to-primary-dark/55" />
+        </div>
+        <div className="relative z-10 flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <p>{formatDate(today)}</p>
+            <h1 id="start" className="text-2xl font-bold sm:text-3xl">
+              What do you want to do?
+            </h1>
+          </div>
+          {rings}
+        </div>
+        <div className="relative mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Task main icon={CirclePlus} title="New booking" note="A guest wants a room" onOpen={() => go('new-booking')} />
+          <Task icon={LogIn} title="Check in" note={s.arrivals.length ? `${count(s.arrivals.length, 'guest')} to arrive` : 'No one left to arrive'} onOpen={() => go('check-in')} />
+          <Task icon={LogOut} title="Check out" note={s.departures.length ? `${count(s.departures.length, 'guest')} to leave` : 'No one left to leave'} onOpen={() => go('check-out')} />
+          <Task icon={BedDouble} title="See rooms" note={`${having('Available')} rooms are free`} onOpen={() => go('rooms')} />
+        </div>
+      </section>
 
       {can(role, 'approve refunds') && s.refundsWaiting.length > 0 && (
         <Refunds {...{ data, role, save, go }} waiting={s.refundsWaiting} />
@@ -123,13 +93,62 @@ export default function Home({ data, role, save, go }: ScreenProps) {
         <Corrections {...{ data, role, save, go }} waiting={s.correctionsWaiting} />
       )}
 
-      <div className="grid items-start gap-4 lg:grid-cols-[5fr_7fr]">
-        <RoomBoard data={data} go={go} />
-        <Activities data={data} save={save} go={go} />
-      </div>
+      <section aria-labelledby="work">
+        <Heading id="work">Today’s work</Heading>
+        <div className="grid items-start gap-4 lg:grid-cols-3">
+          <Work title="Guests arriving" total={s.arrivals.length} empty="No one is left to check in today." all={() => go('check-in')}>
+            {s.arrivals
+              .toSorted((a, b) => a.checkIn.localeCompare(b.checkIn))
+              .map((b) => {
+                const state = roomState(data, b.unitId)
+                return (
+                  <Job key={b.id} room={b.unitId} name={guestName(data, b.guestId)} button="Check in" onDo={() => go('check-in', b.id)}>
+                    {b.checkIn < today && <Late>Was due on {shortDate(b.checkIn)}</Late>}
+                    <span className={state === 'Clean' ? 'text-emerald-700' : 'font-medium text-red-700'}>{readiness[state]}</span>
+                  </Job>
+                )
+              })}
+          </Work>
+          <Work title="Guests leaving" total={s.departures.length} empty="No one is left to check out today." all={() => go('check-out')}>
+            {s.departures
+              .toSorted((a, b) => a.checkOut.localeCompare(b.checkOut))
+              .map((b) => {
+                const { balance } = billFor(data, b)
+                return (
+                  <Job key={b.id} room={b.unitId} name={guestName(data, b.guestId)} button="Check out" onDo={() => go('check-out', b.id)}>
+                    {b.checkOut < today && <Late>Was due to leave on {shortDate(b.checkOut)}</Late>}
+                    <span className={balance > 0 ? 'font-medium text-red-700' : 'text-emerald-700'}>
+                      {balance > 0 ? `Take ${money(balance)}` : balance < 0 ? `Give back ${money(-balance)}` : 'Bill is paid'}
+                    </span>
+                  </Job>
+                )
+              })}
+          </Work>
+          <Cleaning data={data} save={save} go={go} />
+        </div>
+      </section>
+
+      <section aria-labelledby="all-rooms">
+        <Heading id="all-rooms">All rooms</Heading>
+        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+          {roomWords.map(([status, words]) => (
+            <li key={status}>
+              <button
+                type="button"
+                onClick={() => go('rooms', { status })}
+                className={`flex size-full flex-col rounded-2xl border p-4 text-left hover:brightness-95 ${roomBox[status]}`}
+              >
+                <span className="text-3xl leading-tight font-bold text-stone-900 tabular-nums">{having(status)}</span>
+                <span className="font-semibold text-stone-900">{status}</span>
+                <span className="text-sm text-stone-700">{words}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
 
       {/* Not needed to run the day, so folded away */}
-      <details className="rounded-xl border border-stone-200 bg-white p-4 shadow-box">
+      <details className="rounded-2xl border border-stone-200 bg-white p-4 shadow-box">
         <summary className="cursor-pointer font-semibold text-primary">
           Money and past weeks
           <span className="ml-2 font-normal text-stone-600">
@@ -150,207 +169,122 @@ export default function Home({ data, role, save, go }: ScreenProps) {
             <Activity data={data} />
           </div>
           <Card title="Dues in the house" aside={money(dues)}>
-            <Rows empty="Every guest in the house has paid.">
-              {s.dues
-                .toSorted((a, b) => b.balance - a.balance)
-                .map(({ booking: b, balance }) => (
-                  <Row key={b.id} booking={b} name={guestName(data, b.guestId)} onOpen={() => go('check-out', b.id)}>
-                    <span className="tabular-nums">{money(balance)}</span>
-                  </Row>
-                ))}
-            </Rows>
-          </Card>
-        </div>
-      </details>
-    </Page>
-  )
-}
-
-type StatProps = { label: string; value: number; note?: string; edge: string; urgent?: boolean; onOpen: () => void }
-
-function Stat({ label, value, note, edge, urgent, onOpen }: StatProps) {
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className={`flex flex-col rounded-xl border border-t-4 border-stone-200 bg-white px-3 py-2.5 text-left shadow-box hover:bg-stone-50 ${edge}`}
-    >
-      <span className="text-sm text-stone-600">{label}</span>
-      <span className="text-3xl leading-tight font-bold text-stone-900 tabular-nums">{value}</span>
-      <span className={`min-h-5 text-sm ${urgent ? 'font-semibold text-red-700' : 'text-stone-600'}`}>{note}</span>
-    </button>
-  )
-}
-
-/** Every room as a small coloured block. Picking a status shows only its rooms, with who or what is in them. */
-function RoomBoard({ data, go }: Pick<ScreenProps, 'data' | 'go'>) {
-  const [picked, setPicked] = useState<RoomStatus>()
-  const rooms = data.units.map((u) => ({ unit: u, status: roomStatus(data, u.id) }))
-  const listed = rooms.filter((r) => picked && hasStatus(data, r.unit.id, picked))
-
-  const detail = (unitId: string) => {
-    const waiting = expectedTonight(data, unitId)
-    if (picked === 'Booked' && waiting) {
-      const status = roomStatus(data, unitId)
-      return `For ${guestName(data, waiting.guestId)}${status === 'Booked' ? '' : `, ${status.toLowerCase()} now`}`
-    }
-    const guest = occupant(data, unitId)
-    if (guest) return `${guestName(data, guest.guestId)}, until ${shortDate(guest.checkOut)}`
-    const repair = repairToday(data, unitId)
-    if (repair) return `${repair.reason}, ready ${shortDate(repair.to)}`
-    const next = expectedTonight(data, unitId)
-    return next ? `For ${guestName(data, next.guestId)}` : data.roomTypes.find((t) => t.id === data.units.find((u) => u.id === unitId)!.roomTypeId)!.name
-  }
-
-  return (
-    <Card title="Room status">
-      <div role="group" aria-label="Show rooms with this status" className="mb-3 flex flex-wrap gap-1.5">
-        {roomStatuses.map((status) => (
-          <button
-            key={status}
-            type="button"
-            aria-pressed={picked === status}
-            onClick={() => setPicked(picked === status ? undefined : status)}
-            className="flex min-h-11 items-center gap-1.5 rounded-lg border border-stone-300 px-1.5 hover:bg-stone-50 aria-pressed:border-primary aria-pressed:ring-1 aria-pressed:ring-primary"
-          >
-            <RoomLabel state={status} />
-            <span className="font-semibold tabular-nums">{rooms.filter((r) => hasStatus(data, r.unit.id, status)).length}</span>
-          </button>
-        ))}
-      </div>
-      {picked ? (
-        <>
-          <ul className="max-h-72 divide-y divide-stone-200 overflow-y-auto">
-            {listed.map(({ unit }) => (
-              <li key={unit.id}>
-                <button
-                  type="button"
-                  onClick={() => go('rooms', { room: unit.id, status: picked })}
-                  className="flex min-h-11 w-full items-center gap-3 text-left hover:bg-stone-50"
-                >
-                  <span className="w-10 font-semibold text-stone-900">{unit.id}</span>
-                  <span className="min-w-0 flex-1">{detail(unit.id)}</span>
-                </button>
-              </li>
-            ))}
-            {listed.length === 0 && <li className="py-2">No rooms.</li>}
-          </ul>
-          <Button className="mt-3" onClick={() => setPicked(undefined)}>
-            Show all rooms
-          </Button>
-        </>
-      ) : (
-        <div className="space-y-3">
-          {data.roomTypes.map((type) => {
-            const own = rooms.filter((r) => r.unit.roomTypeId === type.id)
-            if (!own.length) return null
-            return (
-              <div key={type.id}>
-                <h3 className="mb-1 text-sm text-stone-600">{type.name}</h3>
-                <ul className="grid grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] gap-1">
-                  {own.map(({ unit, status }) => (
-                    <li key={unit.id}>
-                      <button
-                        type="button"
-                        title={`${unit.id}: ${status}. ${detail(unit.id)}`}
-                        aria-label={`${unit.id}, ${status}`}
-                        onClick={() => go('rooms', { room: unit.id })}
-                        className={`h-11 w-full rounded border text-sm font-semibold text-stone-900 hover:brightness-95 md:h-7 ${roomBox[status]}`}
-                      >
-                        {unit.id}
+            {s.dues.length ? (
+              <AnimatedList>
+                {s.dues
+                  .toSorted((a, b) => b.balance - a.balance)
+                  .map(({ booking: b, balance }) => (
+                    <li key={b.id}>
+                      <button type="button" onClick={() => go('check-out', b.id)} className="flex min-h-12 w-full items-center gap-3 py-2 text-left hover:bg-stone-50">
+                        <span className="w-10 font-semibold">{b.unitId}</span>
+                        <span className="min-w-0 flex-1 font-medium text-stone-900">{guestName(data, b.guestId)}</span>
+                        <span className="tabular-nums">{money(balance)}</span>
                       </button>
                     </li>
                   ))}
-                </ul>
-              </div>
-            )
-          })}
+              </AnimatedList>
+            ) : (
+              <p>Every guest in the house has paid.</p>
+            )}
+          </Card>
         </div>
-      )}
-    </Card>
-  )
-}
-
-function Activities({ data, save, go }: Pick<ScreenProps, 'data' | 'save' | 'go'>) {
-  const s = todaySummary(data)
-  const today = data.settings.demoDate
-  // Rooms someone is waiting for come first
-  const toClean = data.units
-    .filter((u) => ['Dirty', 'Cleaning'].includes(roomState(data, u.id)))
-    .map((u) => ({ unit: u, next: s.arrivals.find((b) => b.unitId === u.id) }))
-    .toSorted((a, b) => Number(!!b.next) - Number(!!a.next))
-  const { dues } = s
-
-  // Two columns that fill up on their own, so a short list leaves no gap above the next one
-  return (
-    <div className="grid items-start gap-3 max-lg:order-first xl:grid-cols-2">
-      <div className="min-w-0 space-y-3">
-        <Card title="Upcoming check-ins" aside={s.arrivals.length}>
-          <Rows empty="No one is left to check in today.">
-            {s.arrivals.map((b) => (
-              <Row key={b.id} booking={b} name={guestName(data, b.guestId)} onOpen={() => go('check-in', b.id)}>
-                {b.checkIn < today && <Label tone="red">Due {shortDate(b.checkIn)}</Label>}
-                <RoomLabel state={roomState(data, b.unitId)} />
-              </Row>
-            ))}
-          </Rows>
-        </Card>
-      </div>
-      <div className="min-w-0 space-y-3">
-        <Card
-          title="Expected check-outs"
-          aside={
-            <button type="button" className="font-medium text-primary underline" onClick={() => go('check-out')}>
-              {dues.length ? `${count(dues.length, 'room')} in the house with money due` : 'Everyone in the house has paid'}
-            </button>
-          }
-        >
-          <Rows empty="No one is left to check out today.">
-            {s.departures.map((b) => {
-              const { balance } = billFor(data, b)
-              return (
-                <Row key={b.id} booking={b} name={guestName(data, b.guestId)} onOpen={() => go('check-out', b.id)}>
-                  {b.checkOut < today && <Label tone="red">Due {shortDate(b.checkOut)}</Label>}
-                  <span className={`tabular-nums ${balance > 0 ? 'font-semibold text-red-800' : ''}`}>
-                    {balance > 0 ? `${money(balance)} due` : balance < 0 ? `${money(-balance)} to return` : 'Paid'}
-                  </span>
-                </Row>
-              )
-            })}
-          </Rows>
-        </Card>
-        <Card title="Rooms to clean" aside={toClean.length}>
-          <Cleaning data={data} save={save} rooms={toClean} />
-        </Card>
-      </div>
+      </details>
     </div>
   )
 }
 
-function Cleaning({ data, save, rooms }: { data: Data; save: ScreenProps['save']; rooms: { unit: Data['units'][number]; next?: Booking }[] }) {
-  const action = useAction(save)
+const Heading = ({ id, children }: { id: string; children: ReactNode }) => (
+  <h2 id={id} className="mb-3 text-xl font-bold text-primary-dark">
+    {children}
+  </h2>
+)
+
+const Late = ({ children }: { children: ReactNode }) => <span className="block font-medium text-red-700">{children}</span>
+
+type TaskProps = { icon: LucideIcon; title: string; note: string; main?: true; onOpen: () => void }
+
+function Task({ icon: Icon, title, note, main, onOpen }: TaskProps) {
   return (
-    <>
-      <Rows empty="Every free room is clean.">
-        {rooms.map(({ unit, next }) => {
-          const cleaning = roomState(data, unit.id) === 'Cleaning'
-          return (
-            <li key={unit.id} className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
-              <span className="w-10 font-semibold text-stone-900">{unit.id}</span>
-              <span className="min-w-0 flex-1 text-sm">
-                {next ? <span className="font-semibold text-red-700">Needed for {guestName(data, next.guestId)}</span> : cleaning ? 'Being cleaned' : 'Waiting'}
-              </span>
-              <Button onClick={() => action.run(cleaning ? markRoom(data, unit.id, true) : startCleaning(data, unit.id))}>
-                {cleaning ? 'Mark clean' : 'Start cleaning'}
-              </Button>
-            </li>
-          )
-        })}
-      </Rows>
-      <ErrorNote>{action.error}</ErrorNote>
-    </>
+    <button
+      type="button"
+      onClick={onOpen}
+      className={`flex flex-col gap-3 rounded-2xl p-4 text-left text-primary-dark shadow-lg transition-transform hover:-translate-y-0.5 focus-visible:outline-white motion-reduce:transition-none sm:flex-row sm:items-center ${main ? 'bg-secondary' : 'bg-white'}`}
+    >
+      <span className={`grid size-12 shrink-0 place-items-center rounded-xl ${main ? 'bg-primary-dark text-white' : 'bg-primary-50 text-primary'}`}>
+        <Icon aria-hidden className="size-6" />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-lg leading-tight font-bold">{title}</span>
+        <span className={`text-sm ${main ? '' : 'text-stone-600'}`}>{note}</span>
+      </span>
+    </button>
   )
 }
+
+function Work(props: { title: string; total: number; empty: string; all: () => void; error?: string; children: ReactElement[] }) {
+  const { title, total, empty, all, error, children } = props
+  return (
+    <section aria-label={title} className="rounded-2xl border border-stone-200 bg-white p-4 shadow-box">
+      <h3 className="mb-1 flex items-center justify-between gap-3 text-lg font-semibold text-stone-900">
+        {title}
+        <span className="grid h-8 min-w-8 place-items-center rounded-full bg-primary-50 px-2 text-base text-primary tabular-nums">{total}</span>
+      </h3>
+      {total ? <AnimatedList>{children.slice(0, listed).map((job) => <li key={job.key} className="py-2.5">{job}</li>)}</AnimatedList> : <p className="py-2 text-stone-600">{empty}</p>}
+      {total > listed && (
+        <Button className="mt-2 w-full" onClick={all}>
+          See all {total}
+        </Button>
+      )}
+      <ErrorNote>{error}</ErrorNote>
+    </section>
+  )
+}
+
+/** One guest or room, and the one thing to do about it. */
+function Job(props: { room: string; name: string; button: string; onDo: () => void; children: ReactNode }) {
+  const { room, name, button, onDo, children } = props
+  return (
+    <div className="flex items-center gap-3">
+      <span className="grid h-11 min-w-12 place-items-center rounded-lg bg-stone-100 px-1 font-bold text-stone-900">{room}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-semibold wrap-anywhere text-stone-900">{name}</span>
+        <span className="block text-sm">{children}</span>
+      </span>
+      <Button className="shrink-0 px-3" aria-label={`${button}, ${room} ${name}`} onClick={onDo}>
+        {button}
+      </Button>
+    </div>
+  )
+}
+
+function Cleaning({ data, save, go }: Pick<ScreenProps, 'data' | 'save' | 'go'>) {
+  const action = useAction(save)
+  const { arrivals } = todaySummary(data)
+  // Rooms someone is waiting for come first
+  const rooms = data.units
+    .filter((u) => ['Dirty', 'Cleaning'].includes(roomState(data, u.id)))
+    .map((u) => ({ unit: u, next: arrivals.find((b) => b.unitId === u.id) }))
+    .toSorted((a, b) => Number(!!b.next) - Number(!!a.next))
+  return (
+    <Work title="Rooms to clean" total={rooms.length} empty="Every free room is clean." all={() => go('rooms', { status: 'Dirty' })} error={action.error}>
+      {rooms.map(({ unit, next }) => {
+        const cleaning = roomState(data, unit.id) === 'Cleaning'
+        return (
+          <Job
+            key={unit.id}
+            room={unit.id}
+            name={cleaning ? 'Being cleaned' : 'Needs cleaning'}
+            button={cleaning ? 'Mark clean' : 'Start cleaning'}
+            onDo={() => action.run(cleaning ? markRoom(data, unit.id, true) : startCleaning(data, unit.id))}
+          >
+            {next ? <span className="font-medium text-red-700">First: {guestName(data, next.guestId)} is coming</span> : 'No one is waiting for it'}
+          </Job>
+        )
+      })}
+    </Work>
+  )
+}
+
 const activityWeeks = 8
 
 function Activity({ data }: Pick<ScreenProps, 'data'>) {
@@ -367,28 +301,6 @@ function Activity({ data }: Pick<ScreenProps, 'data'>) {
       data={counts}
       endDate={data.settings.demoDate}
     />
-  )
-}
-
-function Rows({ empty, children }: { empty: string; children: ReactNode[] }) {
-  return children.length ? <ul className="divide-y divide-stone-200">{children}</ul> : <p>{empty}</p>
-}
-
-type RowProps = { booking: Booking; name: string; onOpen: () => void; children: ReactNode }
-
-function Row({ booking, name, onOpen, children }: RowProps) {
-  return (
-    <li>
-      <button
-        type="button"
-        onClick={onOpen}
-        className="flex min-h-12 w-full items-center gap-3 py-2 text-left hover:bg-stone-50"
-      >
-        <span className="w-10 font-semibold">{booking.unitId}</span>
-        <span className="min-w-0 flex-1 font-medium text-stone-900">{name}</span>
-        <span className="flex flex-wrap justify-end gap-1">{children}</span>
-      </button>
-    </li>
   )
 }
 

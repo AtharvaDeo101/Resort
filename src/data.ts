@@ -43,7 +43,12 @@ function load(): State {
 
 /** Records saved before a feature existed get its starting values here. Nothing saved is lost. */
 export function withNewFields(data: Data): Data {
-  return withResort(withIdScans(withSpecs(data)))
+  return withJobs(withResort(withIdScans(withSpecs(data))))
+}
+
+/** Who cleans and repairs. */
+function withJobs(data: Data): Data {
+  return data.jobs ? data : { ...data, jobs: [] }
 }
 
 /** The resort's own details, the activity log, which rooms take an extra bed, and invoice numbers for old bookings. */

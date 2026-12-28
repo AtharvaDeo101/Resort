@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import AnimatedList from '@/components/react-bits/animated-list.tsx'
 import { search } from '../data.ts'
 import { Ticks } from '../filters.tsx'
 import { EditGuest } from '../GuestForm.tsx'
@@ -78,14 +79,13 @@ function GuestList({ data, go }: ScreenProps) {
             </Field>
           </div>
           {guests.length === 0 && <Card>No guests match. Change the search or clear the filters.</Card>}
-          {/* Cards on a phone, one ruled list on a computer */}
-          <ul className="grid gap-3 md:gap-0 md:divide-y md:divide-stone-200 md:rounded-xl md:border md:border-stone-200 md:bg-white md:shadow-box">
+          <AnimatedList>
             {onPage.map(({ guest: g, staying, upcoming, past }) => (
               <li key={g.id}>
                 <button
                   type="button"
                   onClick={() => go('guests', { guest: g.id })}
-                  className="grid min-h-14 w-full grid-cols-[1fr_auto] items-center gap-x-4 rounded-xl border border-stone-200 bg-white shadow-box px-4 py-2 md:shadow-none text-left hover:bg-stone-50 md:grid-cols-[2fr_1fr_1fr_2fr] md:border-0"
+                  className="grid min-h-14 w-full grid-cols-[1fr_auto] items-center gap-x-4 py-2 text-left hover:bg-primary-50 md:grid-cols-[2fr_1fr_1fr_2fr]"
                 >
                   <span className="font-medium text-stone-900">{g.name}</span>
                   <span className="text-stone-600 tabular-nums">{g.mobile}</span>
@@ -103,7 +103,7 @@ function GuestList({ data, go }: ScreenProps) {
                 </button>
               </li>
             ))}
-          </ul>
+          </AnimatedList>
           <PageButtons label="Guest pages" {...buttons} />
         </div>
       </div>
@@ -129,7 +129,7 @@ function GuestPage({ data, role, go, save, guest }: ScreenProps & { guest: Guest
             bookings.length > 0 || title === 'Past stays' ? (
               <Card key={title} title={title} aside={bookings.length || undefined}>
                 {bookings.length === 0 && <p>No past stays yet.</p>}
-                <ul className="divide-y divide-stone-200">
+                <AnimatedList>
                   {bookings.map((b) => (
                     <li key={b.id}>
                       <button
@@ -152,7 +152,7 @@ function GuestPage({ data, role, go, save, guest }: ScreenProps & { guest: Guest
                       </button>
                     </li>
                   ))}
-                </ul>
+                </AnimatedList>
               </Card>
             ) : null,
           )}

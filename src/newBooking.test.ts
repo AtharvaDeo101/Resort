@@ -86,7 +86,7 @@ test('bad input is refused and nothing is changed', () => {
   assert.match(refusal({ adults: 4, children: 1 }), /4 guests at most/)
   assert.match(refusal({ unitId: '102', checkIn: day(1), checkOut: day(3) }), /taken by Swati Chavan/)
   assert.match(refusal({ unitId: '206', checkIn: day(1), checkOut: day(2) }), /repair/)
-  assert.match(refusal({ discountPerNight: 67501 }), /manager approval/)
+  assert.match(refusal({ discountPerNight: 67501 }), /most discount you can give is ₹\d/)
   assert.ok(save({ discountPerNight: 67500 })) // exactly 15%
   assert.match(refusal({ advance: cash(4726) }), /more than the whole bill/)
   assert.match(refusal({ advance: cash(0) }), /above zero/)

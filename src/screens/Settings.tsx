@@ -2,23 +2,25 @@ import { type FormEvent, useState } from 'react'
 import { can, parseRupees, resortGstin, saveSettings } from '../rules.ts'
 import type { Data, Paise } from '../types.ts'
 import { isShared } from '../cloud.ts'
-import { Button, Card, ErrorNote, Field, Input, OwnerOnly, Page, Select } from '../ui.tsx'
+import { Button, Card, ErrorNote, Field, Input, MoneyInput, OwnerOnly, Page, Select } from '../ui.tsx'
 import { paperLogo, screenLogo } from '../logos.ts'
 import PeopleSettings from './PeopleSettings.tsx'
 import RecordSettings from './RecordSettings.tsx'
+import ReportSettings from './ReportSettings.tsx'
 import RoomSettings from './RoomSettings.tsx'
 import ScannerSettings from './ScannerSettings.tsx'
 import { type ScreenProps, useAction } from './props.ts'
 
-const tabs = ['Room settings', 'Resort, prices and GST', 'ID scanning', 'Records and backup', 'People'] as const
+const tabs = ['Generate report', 'Room settings', 'Resort, prices and GST', 'ID scanning', 'Records and backup', 'People'] as const
+type Tab = (typeof tabs)[number]
 
 export default function Settings(props: ScreenProps) {
-  const [tab, setTab] = useState<(typeof tabs)[number]>(tabs[0])
+  const [tab, setTab] = useState<Tab>(props.params.tab === 'report' ? 'Generate report' : 'Room settings')
   const [saved, setSaved] = useState(false)
   if (!can(props.role, 'settings')) return <OwnerOnly title="Settings" />
   const { settings, roomTypes } = props.data
   // Start the form again when the saved values change, for example after Reset. The date and the scan switches are not on the form.
-  const key = JSON.stringify([{ ...settings, demoDate: '', twoSidedIds: [] }, roomTypes])
+  const key = JSON.stringify([{ ...settings, demoDate: '', twoSidedIds: [], scannerOff: undefined }, roomTypes])
   return (
     <Page title="Settings">
       <div role="group" aria-label="Settings to show" className="flex flex-wrap gap-2">
@@ -35,15 +37,16 @@ export default function Settings(props: ScreenProps) {
         ))}
       </div>
       {/* Hidden, not removed, so prices being typed are still there on coming back */}
-      <div hidden={tab !== tabs[0]}>
+      <div hidden={tab !== 'Room settings'}>
         <RoomSettings {...props} />
       </div>
-      <div hidden={tab !== tabs[1]}>
+      <div hidden={tab !== 'Resort, prices and GST'}>
         <SettingsForm key={key} {...props} saved={saved} setSaved={setSaved} />
       </div>
-      {tab === tabs[2] && <ScannerSettings {...props} />}
-      {tab === tabs[3] && <RecordSettings {...props} />}
-      {tab === tabs[4] && <PeopleSettings />}
+      {tab === 'Generate report' && <ReportSettings {...props} />}
+      {tab === 'ID scanning' && <ScannerSettings {...props} />}
+      {tab === 'Records and backup' && <RecordSettings {...props} />}
+      {tab === 'People' && <PeopleSettings />}
     </Page>
   )
 }
@@ -206,14 +209,14 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
           {form.types.map((t, i) => (
             <fieldset key={t.id || `new-${i}`} className="border-b border-stone-200 pb-4">
               <legend className="sr-only">{t.name || 'New room type'}</legend>
-              <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-6 sm:*:col-span-2">
+              <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-6 sm:*:col-span-2">
                 <Field label="Room type">
                   <Input value={t.name} onChange={(e) => changeType(i, { name: e.target.value })} />
                 </Field>
                 <Field label="Beds">
                   <Input value={t.beds} onChange={(e) => changeType(i, { beds: e.target.value })} />
                 </Field>
-                <div className="flex min-h-11 items-center text-sm text-stone-600 max-sm:col-span-2">
+                <div className="flex min-h-11 items-center text-sm text-stone-600 max-sm:col-span-2 sm:mt-6">
                   {t.id && roomsOf(t.id) ? (
                     `${roomsOf(t.id)} rooms`
                   ) : (
@@ -223,10 +226,10 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
                   )}
                 </div>
                 <Field label="Room only (₹)">
-                  <Input inputMode="decimal" value={t.roomOnly} onChange={(e) => changeType(i, { roomOnly: e.target.value })} />
+                  <MoneyInput value={t.roomOnly} onChange={(value) => changeType(i, { roomOnly: value })} />
                 </Field>
                 <Field label="With breakfast (₹)">
-                  <Input inputMode="decimal" value={t.breakfast} onChange={(e) => changeType(i, { breakfast: e.target.value })} />
+                  <MoneyInput value={t.breakfast} onChange={(value) => changeType(i, { breakfast: value })} />
                 </Field>
                 <Field label="Maximum guests">
                   <Input inputMode="numeric" value={t.maxGuests} onChange={(e) => changeType(i, { maxGuests: e.target.value })} />
@@ -237,9 +240,9 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
           <Button onClick={() => change({ types: [...form.types, { id: '', name: '', beds: '', roomOnly: '', breakfast: '', maxGuests: '2' }] })}>
             Add a room type
           </Button>
-          <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-3">
             <Field label="Extra bed (₹)">
-              <Input inputMode="decimal" value={form.extraBedPrice} onChange={(e) => change({ extraBedPrice: e.target.value })} />
+              <MoneyInput value={form.extraBedPrice} onChange={(value) => change({ extraBedPrice: value })} />
             </Field>
             <Field label="Discount limit (%)">
               <Input inputMode="numeric" value={form.discountLimit} onChange={(e) => change({ discountLimit: e.target.value })} />
@@ -249,9 +252,9 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
       </Card>
 
       <Card title="Room GST">
-        <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-3">
           <Field label="Lower rate up to (₹ a night)">
-            <Input inputMode="decimal" value={form.roomGstLimit} onChange={(e) => change({ roomGstLimit: e.target.value })} />
+            <MoneyInput value={form.roomGstLimit} onChange={(value) => change({ roomGstLimit: value })} />
           </Field>
           <Field label="Lower rate (%)">
             <Input inputMode="numeric" value={form.roomGstLow} onChange={(e) => change({ roomGstLow: e.target.value })} />
@@ -271,7 +274,7 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
           {form.extras.map((x, i) => (
             <fieldset key={i}>
               <legend className="sr-only">{x.name || 'New service'}</legend>
-              <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-[2fr_1.5fr_1fr_1fr_auto]">
+              <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-[2fr_1.5fr_1fr_1fr_auto]">
                 <Field label="Service">
                   <Input value={x.name} onChange={(e) => changeExtra(i, { name: e.target.value })} />
                 </Field>
@@ -283,13 +286,14 @@ function SettingsForm({ data, role, save, saved, setSaved }: FormProps) {
                   />
                 </Field>
                 <Field label="Price (₹)">
-                  <Input inputMode="decimal" value={x.price} onChange={(e) => changeExtra(i, { price: e.target.value })} />
+                  <MoneyInput value={x.price} onChange={(value) => changeExtra(i, { price: value })} />
                 </Field>
                 <Field label="GST (%)">
                   <Input inputMode="numeric" value={x.gstRate} onChange={(e) => changeExtra(i, { gstRate: e.target.value })} />
                 </Field>
                 <Button
                   look="danger"
+                  className="sm:mt-6"
                   aria-label={`Remove ${x.name || 'this service'}`}
                   onClick={() => change({ extras: form.extras.filter((_, n) => n !== i) })}
                 >

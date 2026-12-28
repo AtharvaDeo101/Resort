@@ -329,6 +329,7 @@ export function sampleData(today: ISODate): Data {
     roomSpecs: startingSpecs,
     units: unitIds.map((id) => ({ id, roomTypeId: typeOf(id).id, clean: !dirtyUnits.includes(id), specIds: [] })),
     repairBlocks: [{ id: 'r1', unitId: '206', from: day(-1), to: day(3), reason: 'AC repair' }],
+    jobs: [],
     guests: guestList.map(([name, notes = ''], i) => ({
       id: `g${i + 1}`,
       name,

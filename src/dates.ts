@@ -28,3 +28,10 @@ export const addMonths = (month: string, n: number) => {
 /** '2026-12' as 'December 2026'. */
 export const monthName = (month: string) =>
   new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+
+/** From a saved time until `to`, in words: "1 hr 20 min". */
+export function lengthOf(from: string, to: number): string {
+  const minutes = Math.max(0, Math.round((to - Date.parse(from)) / 60000))
+  const [days, hours] = [Math.floor(minutes / 1440), Math.floor((minutes % 1440) / 60)]
+  return [days && `${days} ${days === 1 ? 'day' : 'days'}`, hours && `${hours} hr`, !days && (minutes % 60 || !hours) && `${minutes % 60} min`].filter(Boolean).join(' ')
+}

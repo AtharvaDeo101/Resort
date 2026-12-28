@@ -1,4 +1,5 @@
 import { type ReactNode, useState } from 'react'
+import AnimatedList from '@/components/react-bits/animated-list.tsx'
 import { byDay, daysFrom, monthWeeks } from './calendar.ts'
 import { search } from './data.ts'
 import { addMonths, formatDate, monthName } from './dates.ts'
@@ -204,9 +205,9 @@ export function GuestListPage(props: {
           </div>
           {guests.length > 0 && shown === 0 && <p>No guests match{date && ' on this date'}. Change the search or clear the filters.</p>}
           {daysOnPage.map(([day, bookings]) => (
-            <section key={day} aria-labelledby={`day-${day}`} className="overflow-hidden rounded-xl border border-stone-200 bg-white shadow-box">
+            <section key={day} aria-labelledby={`day-${day}`} className="rounded-xl border border-stone-200 bg-white shadow-box">
               <div
-                className={`flex flex-wrap items-baseline justify-between gap-x-3 px-4 py-3 ${day === today ? 'bg-primary text-white' : 'bg-primary-100 text-primary-dark'}`}
+                className={`flex flex-wrap items-baseline justify-between gap-x-3 rounded-t-xl px-4 py-3 ${day === today ? 'bg-primary text-white' : 'bg-primary-100 text-primary-dark'}`}
               >
                 <h2 id={`day-${day}`} className="text-lg font-semibold">
                   {day === today && 'Today, '}
@@ -217,11 +218,11 @@ export function GuestListPage(props: {
                 <span className="text-sm">{count(bookings.length)}</span>
               </div>
               {bookings.length === 0 && <p className="px-4 py-3">{none}</p>}
-              <ul className="divide-y divide-stone-200 px-4">
+              <AnimatedList className={bookings.length ? 'p-3' : ''}>
                 {bookings.filter((b) => onPage.includes(b)).map((b) => (
                   <li key={b.id}>{row(b)}</li>
                 ))}
-              </ul>
+              </AnimatedList>
             </section>
           ))}
           <PageButtons label={`${title} pages`} {...buttons} />

@@ -11,6 +11,7 @@ const lists = [
   'roomSpecs',
   'units',
   'repairBlocks',
+  'jobs',
   'guests',
   'bookings',
   'guestIds',

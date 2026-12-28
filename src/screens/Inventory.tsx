@@ -15,6 +15,7 @@ import {
   WashingMachine,
 } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
+import AnimatedList from '@/components/react-bits/animated-list.tsx'
 import { addStockItem, can, recordStock, shortDate, stockLeft } from '../rules.ts'
 import { Ticks } from '../filters.tsx'
 import { PAGE_SIZE, usePages } from '../pages.ts'
@@ -151,7 +152,7 @@ export default function Inventory(props: ScreenProps) {
             </p>
           </div>
           {shown.length ? (
-            <ul className="divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white shadow-box px-4">
+            <AnimatedList>
               {onPage.map(({ item, left, low }) => (
                 <li key={item.id} className="py-3">
                   <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap sm:gap-4">
@@ -179,7 +180,7 @@ export default function Inventory(props: ScreenProps) {
                   {historyId === item.id && <History movements={data.stockMovements.filter((m) => m.itemId === item.id)} />}
                 </li>
               ))}
-            </ul>
+            </AnimatedList>
           ) : (
             <p className="rounded-xl border border-stone-200 bg-white shadow-box p-4 text-stone-600">
               No items match. Change the search or clear the filters.

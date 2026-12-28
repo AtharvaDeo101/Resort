@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from 'react'
+import AnimatedList from '@/components/react-bits/animated-list.tsx'
 import { lockBackup, openBackup } from '../backup.ts'
 import { isShared } from '../cloud.ts'
 import { getState, hasOwnerPassword, isOwnerPassword, replaceAll, setOwnerPassword } from '../data.ts'
@@ -276,7 +277,7 @@ function Log({ data }: Pick<Props, 'data'>) {
   return (
     <Card title="What was done" aside="Newest first">
       {newest.length === 0 && <p>Nothing yet. Every change from now on is listed here.</p>}
-      <ul className="divide-y divide-stone-200">
+      <AnimatedList>
         {newest.slice(0, shown).map((entry, i) => (
           <li key={newest.length - i} className="flex flex-wrap gap-x-4 gap-y-0.5 py-2">
             <span className="w-36 text-sm text-stone-600 tabular-nums">{when(entry.at)}</span>
@@ -284,7 +285,7 @@ function Log({ data }: Pick<Props, 'data'>) {
             <span className="min-w-0 flex-1 basis-60 wrap-anywhere">{entry.text}</span>
           </li>
         ))}
-      </ul>
+      </AnimatedList>
       {newest.length > shown && (
         <Button className="mt-3" onClick={() => setShown(shown + step)}>
           Show older
