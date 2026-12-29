@@ -31,18 +31,12 @@
 @layer base {
   /* Anything scrolled to, or reached with Tab, stops below the pinned top bar. */
   html {
-    scroll-padding-top: 5rem;
+    scroll-padding-top: var(--bar, 5rem);
   }
   /* The whole page is zoomed out to 95%, except on phones, where buttons must stay 44px. */
   @media (width >= 48rem) {
     html {
       font-size: 95%;
-      scroll-padding-top: 12rem;
-    }
-  }
-  @media (width >= 80rem) {
-    html {
-      scroll-padding-top: 9rem;
     }
   }
   :focus-visible {

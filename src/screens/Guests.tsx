@@ -49,7 +49,7 @@ function GuestList({ data, go }: ScreenProps) {
     <Page wide title="Guests" aside={<span role="status">Showing {showing(data.guests.length)} guests</span>}>
       <div className="grid items-start gap-4 md:grid-cols-[12rem_minmax(0,1fr)]">
         {/* Folded on a phone, where it sits above the list */}
-        <details open={wide} className="rounded-xl border border-stone-200 bg-white shadow-box p-4 md:sticky md:top-48 xl:top-38">
+        <details open={wide} className="rounded-xl border border-stone-200 bg-white shadow-box p-4 md:sticky md:top-(--bar)">
           <summary className="cursor-pointer font-semibold text-primary">Filters</summary>
           <div className="mt-3 space-y-4">
             <Ticks

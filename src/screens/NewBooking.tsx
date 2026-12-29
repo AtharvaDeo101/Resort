@@ -245,24 +245,25 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
 
   return (
     <>
-      <div className="relative h-40 md:h-74 xl:h-60">
+      {/* Everything is placed from the bottom of the pinned bar, however tall that is. --under is just inside its lower edge */}
+      <div className="relative h-[calc(var(--bar)+4.75rem)] [--under:calc(var(--bar)-0.25rem)] md:h-[calc(var(--bar)+5.75rem)] md:[--under:calc(var(--bar)-1.2rem)]">
         {/* Taller than its title: it goes on behind the steps, down to the middle of the first box of the Guest step.
             That box sits lower than on the other steps, to show more of the photo, so the photo is as much taller there. */}
         <div
           className={`absolute inset-x-0 top-0 overflow-hidden bg-primary-dark ${
             step === 0
-              ? 'h-[29.25rem] sm:h-[26.25rem] md:h-[36.75rem] lg:h-[34.25rem] xl:h-[30.75rem]'
-              : 'h-[26.25rem] sm:h-[23.25rem] md:h-[30.75rem] lg:h-[28.25rem] xl:h-[24.75rem]'
+              ? '-bottom-[19.25rem] sm:-bottom-[16.25rem] md:-bottom-[18.25rem] lg:-bottom-[15.75rem]'
+              : '-bottom-[16.25rem] sm:-bottom-[13.25rem] md:-bottom-[12.25rem] lg:-bottom-[9.75rem]'
           }`}
         >
           {/* Starts just under the pinned bar, so the sign shows. A mirrored copy fills the strip behind the bar. */}
-          <div className="absolute inset-x-0 top-20 bottom-0 md:top-46 xl:top-32">
+          <div className="absolute inset-x-0 top-(--under) bottom-0">
             <img src={scene} alt="" className="absolute size-full -translate-y-full -scale-y-100 object-cover object-[35%_18%]" />
             <img src={scene} alt="" className="absolute size-full object-cover object-[35%_18%]" />
           </div>
           <div className="absolute inset-0 bg-linear-to-r from-black/75 via-black/45 to-black/10" />
         </div>
-        <div className="relative mx-auto flex h-full max-w-7xl items-center px-4 pt-20 pb-6 text-white md:pt-46 xl:pt-32">
+        <div className="relative mx-auto flex h-full max-w-7xl items-center px-4 pt-(--under) pb-6 text-white">
           <h1 className="text-2xl font-bold md:text-4xl">New booking</h1>
           <RoomRings data={data} byTitle />
         </div>
@@ -320,7 +321,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
             </div>
           </div>
           {step > 0 && (
-            <aside aria-label="Price" className={`min-w-0 lg:sticky lg:top-48 xl:top-38 ${step === last ? '' : 'hidden lg:block'}`}>
+            <aside aria-label="Price" className={`min-w-0 lg:sticky lg:top-(--bar) ${step === last ? '' : 'hidden lg:block'}`}>
               <Card title={step === last ? 'Price' : 'Price so far'}>{price || <p>Choose a room to see the price.</p>}</Card>
             </aside>
           )}

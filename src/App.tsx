@@ -99,6 +99,19 @@ const onHashChange = (notify: () => void) => {
   return () => removeEventListener('hashchange', notify)
 }
 
+/**
+ * Keeps the top bar's real height in --bar, for whatever has to stay clear of it. The bar grows when the menu wraps onto a
+ * second line, as the owner's does, and when a notice shows under it.
+ */
+const keepBarHeight = (bar: HTMLElement | null) => {
+  if (!bar) return
+  const measure = () => document.documentElement.style.setProperty('--bar', `${bar.offsetHeight}px`)
+  measure()
+  const observer = new ResizeObserver(measure)
+  observer.observe(bar)
+  return () => observer.disconnect()
+}
+
 /** The living resort is the first thing a computer shows. A phone, or a computer that cannot draw it well, starts on Home. */
 const firstScreen: ScreenName = matchMedia('(min-width: 64rem)').matches && draws3d(true) ? 'resort' : 'home'
 
@@ -168,7 +181,7 @@ function Resort() {
       </button>
       {/* A floating card that stays put while scrolling, except on very short screens, where it would hide too much.
           New booking's photo runs underneath it, so there it takes no space of its own */}
-      <header className={`pointer-events-none top-0 z-30 p-2 *:pointer-events-auto md:p-3 print:hidden ${overPhoto ? 'fixed inset-x-0 [@media(height<30rem)]:absolute' : 'sticky [@media(height<30rem)]:relative'}`}>
+      <header ref={keepBarHeight} className={`pointer-events-none top-0 z-30 p-2 *:pointer-events-auto md:p-3 print:hidden ${overPhoto ? 'fixed inset-x-0 [@media(height<30rem)]:absolute' : 'sticky [@media(height<30rem)]:relative'}`}>
         <div
           className={`mx-auto max-w-7xl rounded-2xl text-white ring-1 ring-white/25 ${overPhoto ? 'bg-primary-dark/80 shadow-2xl shadow-black/60 backdrop-blur-md' : 'bg-primary-dark shadow-lg shadow-primary-dark/30'}`}
         >

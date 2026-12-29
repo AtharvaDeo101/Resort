@@ -121,7 +121,7 @@ export default function RoomViews(props: Props) {
       )}
       <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_18rem]">
         {/* The building stays in view while the figures beside it scroll */}
-        <div className={`min-w-0 space-y-3 ${view === '3d' ? 'lg:sticky lg:top-48 xl:top-38 lg:in-[:fullscreen]:top-0 xl:in-[:fullscreen]:top-0' : ''}`}>
+        <div className={`min-w-0 space-y-3 ${view === '3d' ? 'lg:sticky lg:top-(--bar) lg:in-[:fullscreen]:top-0' : ''}`}>
           {view === '3d' ? (
             <>
               <div className="relative h-[50dvh] min-h-80 lg:h-[max(25rem,calc(100dvh-22.5rem))] lg:in-[:fullscreen]:h-[calc(100dvh-10.5rem)]">
