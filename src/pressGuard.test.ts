@@ -24,8 +24,22 @@ test('a press somewhere else is kept, even straight after a save', () => {
   assert.equal(isStray(press(0), press(200, other, 100, 300), 50), false)
 })
 
-test('a press after half a second is kept', () => {
-  assert.equal(isStray(press(0), press(600, other), 50), false)
+test('a slower second press is dropped too, until the changed page has been on the screen for a second', () => {
+  assert.equal(isStray(press(0), press(600, other), 50), true)
+  assert.equal(isStray(press(0), press(1040, other), 50), true)
+  assert.equal(isStray(press(0), press(1060, other), 50), false)
+  // On a slow computer the page may change long after the first press
+  assert.equal(isStray(press(0), press(2100, other), 1500), true)
+})
+
+test('a press made while a save is not on the screen yet is dropped, however late', () => {
+  assert.equal(isStray(press(0), press(1800), Infinity), true)
+  assert.equal(isStray(null, press(1800, button, 0, 0, true), Infinity), true)
+  assert.equal(isStray(press(0), press(1800, other, 100, 300), Infinity), false)
+})
+
+test('with nothing saved, a press after half a second is kept', () => {
+  assert.equal(isStray(press(0), press(600, other), never), false)
   assert.equal(isStray(null, press(600), never), false)
 })
 
