@@ -16,6 +16,7 @@ import {
   billFor,
   clockTime,
   counts,
+  extraLines,
   groupOf,
   nightsBetween,
   numbersOf,
@@ -309,7 +310,7 @@ function RoomLines({ data, booking: b, bill, heading }: { data: Data; booking: B
         <Item name="Extra nights, not charged" date={`to ${shortDate(b.waived.until)}`} nights={bill.freeNights} rate={0} gst={bill.roomGstRate} amount={0} />
       )}
       {bill.extras.length > 0 && !heading && <GroupRow>{stayed ? 'Additional services' : 'Charges'}</GroupRow>}
-      {bill.extras.map((e) => (
+      {extraLines(bill.extras).map((e) => (
         <Item key={e.id} name={e.description} date={shortDate(e.date)} gst={e.gstRate} amount={e.amount} />
       ))}
       {!stayed && bill.extras.length === 0 && <GroupRow>No charges</GroupRow>}

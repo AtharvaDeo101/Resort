@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from 'react'
 import { flushSync } from 'react-dom'
+import SlideToConfirm from '@/components/kokonutui/slide-to-confirm.tsx'
 import { GuestListPage } from '../filters.tsx'
 import PrintedInvoice from '../Invoice.tsx'
 import { loadInvoiceFont } from '../invoiceFont.ts'
@@ -20,6 +21,7 @@ import {
   counts,
   earlyCheckOut,
   type Entry,
+  extraLines,
   freeUnits,
   groupOf,
   guestName,
@@ -149,11 +151,16 @@ function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Bo
               {own.length > 1 && `, for rooms ${own.map((b) => b.unitId).join(', ')} together`}
             </p>
           )}
-          <div className="mt-4 grid gap-2 sm:grid-cols-2">
-            <Button look="primary" disabled={making} onClick={() => download(own)}>
+          <div className="mx-auto mt-4 max-w-72 space-y-2">
+            <SlideToConfirm
+              label={booking.status === 'Confirmed' ? 'Slide to print confirmation' : 'Slide to print bill'}
+              confirmingLabel="Opening print"
+              doneLabel="Done"
+              onConfirm={() => print(own)}
+            />
+            <Button className="w-full" disabled={making} onClick={() => download(own)}>
               {making ? 'Making the PDF…' : 'Download PDF'}
             </Button>
-            <Button onClick={() => print(own)}>Print {printTitle(own).toLowerCase()}</Button>
           </div>
           <div className="mt-2">
             <ErrorNote>{printError}</ErrorNote>
@@ -403,6 +410,9 @@ function BillLines({ data, booking, bill, onWrong }: { data: Data; booking: Book
   ]
   const report = (kind: Entry['kind'], id: string, text: string, amount: Paise) =>
     onWrong && (() => onWrong({ kind, id, text: `${text}, ${money(amount)}` }))
+  const correctionOf = (id: string) => charges.find((c) => c.id === id)?.correction
+  // One that was reported as wrong keeps its own line, so its label is not lost in a group
+  const extras = [...extraLines(bill.extras.filter((e) => !correctionOf(e.id))), ...bill.extras.filter((e) => correctionOf(e.id))]
   const nights = `${bill.nights} ${bill.nights === 1 ? 'night' : 'nights'}`
   return (
     <dl className="divide-y divide-stone-200">
@@ -419,17 +429,21 @@ function BillLines({ data, booking, bill, onWrong }: { data: Data; booking: Book
       )}
       {bill.extras.length > 0 && (
         <div className="py-1">
-          {bill.extras.map((e) => (
-            <div key={e.id}>
-              <Line
-                label={`${e.description}, ${shortDate(e.date)}`}
-                amount={e.amount}
-                correction={charges.find((c) => c.id === e.id)?.correction}
-                onWrong={report('charges', e.id, `${e.description}, ${shortDate(e.date)}`, e.amount)}
-              />
-              {e.gst > 0 && <Line label={`GST on ${e.description.toLowerCase()} (${e.gstRate}%)`} amount={e.gst} />}
-            </div>
-          ))}
+          {extras.map((e) => {
+            // From "Bonfire × 3" one is cancelled at a time
+            const one = bill.extras.find((x) => x.id === e.id)!
+            return (
+              <div key={e.id}>
+                <Line
+                  label={`${e.description}, ${shortDate(e.date)}`}
+                  amount={e.amount}
+                  correction={correctionOf(e.id)}
+                  onWrong={report('charges', e.id, `${one.description}, ${shortDate(e.date)}`, one.amount)}
+                />
+                {e.gst > 0 && <Line label={`GST on ${e.description.toLowerCase()} (${e.gstRate}%)`} amount={e.gst} />}
+              </div>
+            )
+          })}
         </div>
       )}
       <div className="py-1">
@@ -620,7 +634,8 @@ function ChargeForm({ data, booking, save }: { data: Data; booking: Booking; sav
         )}
         <p className="text-sm text-stone-600">{rate}% GST is added.</p>
         <ErrorNote>{action.error}</ErrorNote>
-        <Button type="submit" className="w-full">
+        {/* The second click of a double-click must not charge the guest twice */}
+        <Button type="submit" className="w-full" onClick={(e) => e.detail > 1 && e.preventDefault()}>
           Add charge
         </Button>
       </form>

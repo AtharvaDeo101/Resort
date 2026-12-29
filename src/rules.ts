@@ -559,6 +559,21 @@ export type Bill = {
   balance: Paise
 }
 
+/** The same charge at the same price on the same day becomes one line, such as "Dinner × 2". The money is unchanged. */
+export function extraLines(extras: Bill['extras']): Bill['extras'] {
+  const groups = new Map<string, Bill['extras']>()
+  for (const e of extras) {
+    const key = JSON.stringify([e.date, e.description, e.amount, e.gstRate])
+    groups.set(key, [...(groups.get(key) ?? []), e])
+  }
+  return [...groups.values()].map((same) => {
+    const [first] = same
+    const count = same.length
+    if (count === 1) return first
+    return { ...first, description: `${first.description} × ${count}`, amount: first.amount * count, gst: first.gst * count }
+  })
+}
+
 type StayPrice = Pick<
   Booking,
   'checkIn' | 'checkOut' | 'pricePerNight' | 'discountPerNight' | 'discountInAll' | 'extraBedPerNight' | 'status' | 'waived'
