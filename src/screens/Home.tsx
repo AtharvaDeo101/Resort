@@ -55,6 +55,7 @@ const listed = 5
 
 /** Made for someone new to the job: what to do, today's work, then the rooms. */
 export default function Home({ data, role, save, go }: ScreenProps) {
+  const owner = can(role, 'revenue')
   const s = todaySummary(data)
   const today = data.settings.demoDate
   const having = (status: RoomStatus) => data.units.filter((u) => hasStatus(data, u.id, status)).length
@@ -150,13 +151,16 @@ export default function Home({ data, role, save, go }: ScreenProps) {
       {/* Not needed to run the day, so folded away */}
       <details className="rounded-2xl border border-stone-200 bg-white p-4 shadow-box">
         <summary className="cursor-pointer font-semibold text-primary">
-          Money and past weeks
+          {owner ? 'Money and past weeks' : 'Dues and what was done'}
           <span className="ml-2 font-normal text-stone-600">
-            {money(sum(s.received) - sum(s.refunded))} recorded today, {money(dues)} due from guests in the house
+            {/* The day's takings are for the owner, here as in the 3D resort */}
+            {owner && `${money(sum(s.received) - sum(s.refunded))} recorded today, `}
+            {money(dues)} due from guests in the house
           </span>
         </summary>
         <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
           <div className="min-w-0 space-y-4">
+            {owner && (
             <Card title="Money recorded today">
               <dl>
                 {modes.map((mode) => (
@@ -165,7 +169,8 @@ export default function Home({ data, role, save, go }: ScreenProps) {
                 <Amount label="Returned to guests" value={money(-sum(s.refunded))} />
               </dl>
             </Card>
-            {can(role, 'revenue') && <Revenue data={data} />}
+            )}
+            {owner && <Revenue data={data} />}
             <Activity data={data} />
           </div>
           <Card title="Dues in the house" aside={money(dues)}>

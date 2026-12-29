@@ -2,7 +2,7 @@
 
 import { dayFacts, daysFrom } from './calendar.ts'
 import { addMonths, monthName } from './dates.ts'
-import { addDays, type Bill, billFor, counts, discountOf, money, nightsBetween, roomTypeOf, shortDate } from './rules.ts'
+import { addDays, type Bill, billFor, chargedNights, counts, discountOf, money, nightsBetween, roomTypeOf, shortDate } from './rules.ts'
 import type { Booking, Data, ISODate, Paise, Payment, PaymentMode } from './types.ts'
 
 /** Both days are included. */
@@ -85,7 +85,7 @@ function nightsIn(data: Data, b: Booking, range: Range): { used: number; sold: n
 }
 
 /** The part of a discount that belongs to this many of the nights. */
-const discountFor = (b: Booking, nights: number): Paise => Math.round((discountOf(b) * nights) / nightsBetween(b.checkIn, b.checkOut))
+const discountFor = (b: Booking, nights: number): Paise => Math.round((discountOf(b) * nights) / chargedNights(b))
 
 export const modes: PaymentMode[] = ['Cash', 'UPI', 'Card', 'Bank']
 export const isReceived = (p: Payment) => counts(p) && p.kind === 'Received'

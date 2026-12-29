@@ -234,6 +234,7 @@ function RoomPopup({ data, role, save, unit, onClose }: Props & { unit?: Unit; o
   const [id, setId] = useState('')
   const [typeId, setTypeId] = useState(unit?.roomTypeId ?? data.roomTypes[0].id)
   const [specIds, setSpecIds] = useState(unit?.specIds ?? [])
+  const [removing, setRemoving] = useState(false)
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     const result = unit
@@ -275,14 +276,23 @@ function RoomPopup({ data, role, save, unit, onClose }: Props & { unit?: Unit; o
         </fieldset>
         <ErrorNote>{action.error}</ErrorNote>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {unit ? (
-            <Button look="danger" onClick={async () => (await action.run(removeUnit(data, unit.id, role))) && onClose()}>
+          {unit && removing ? (
+            // Asked first, like deleting a specification or a scan: it cannot be undone from here
+            <div role="alert" className="flex w-full flex-wrap items-center gap-2 rounded-lg bg-red-50 p-2">
+              <span className="mr-auto">Remove room {unit.id} for good?</span>
+              <Button look="danger" onClick={async () => (await action.run(removeUnit(data, unit.id, role))) ? onClose() : setRemoving(false)}>
+                Yes, remove it
+              </Button>
+              <Button onClick={() => setRemoving(false)}>Keep it</Button>
+            </div>
+          ) : unit ? (
+            <Button look="danger" onClick={() => setRemoving(true)}>
               Remove room
             </Button>
           ) : (
             <span />
           )}
-          <PopupButtons onClose={onClose}>{unit ? 'Save' : 'Add room'}</PopupButtons>
+          {!removing && <PopupButtons onClose={onClose}>{unit ? 'Save' : 'Add room'}</PopupButtons>}
         </div>
       </form>
     </Popup>

@@ -72,8 +72,12 @@ export type Booking = {
   groupId?: string
   /** What the guest asked for, in the guest's own words. */
   requests?: string
-  /** The guest stayed past `checkOut`, up to `until`, and the extra nights are not charged. Always with a reason. */
-  waived?: { until: ISODate; reason: string }
+  /**
+   * The guest stayed on, and `nights` extra nights up to `until` are not charged. Always with a reason. The check-out is
+   * moved to `until` at the same time, so the nights let off lie inside the stay. Records from before `nights` was kept
+   * have it missing, and their check-out is still the booked one.
+   */
+  waived?: { until: ISODate; reason: string; nights?: number }
   /** Set once, when the guest leaves or the booking is cancelled, so the invoice never changes afterwards. */
   closed?: Closing
 }

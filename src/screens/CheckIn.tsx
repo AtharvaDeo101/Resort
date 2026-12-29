@@ -18,6 +18,7 @@ import {
   money,
   occupant,
   parseRupees,
+  priceAfterMove,
   removeAdult,
   requiredSides,
   roomState,
@@ -154,12 +155,14 @@ function Arrival(props: ScreenProps & { booking: Booking }) {
   )
 }
 
-function RoomProblem({ data, save, go, booking: b, refusal }: ScreenProps & { booking: Booking; refusal: string }) {
+function RoomProblem({ data, role, save, go, booking: b, refusal }: ScreenProps & { booking: Booking; refusal: string }) {
   const action = useAction(save)
   const inRoom = occupant(data, b.unitId)
   const swaps = freeUnits(data, b.checkIn, b.checkOut, b.adults + b.children, b.id, b.extraBedPerNight > 0).filter(
     (u) => u.id !== b.unitId && roomState(data, u.id) === 'Clean',
   )
+  // A receptionist's swap to a dearer kind of room raises the price. Only the owner can give it at the old one
+  const dearer = swaps.some((u) => priceAfterMove(data, b, u.id, role) !== b.pricePerNight)
   return (
     <Card title="The room is not ready">
       <div className="space-y-4">
@@ -173,15 +176,19 @@ function RoomProblem({ data, save, go, booking: b, refusal }: ScreenProps & { bo
         <div>
           <p className="mb-2 text-sm text-stone-600">
             {swaps.length > 0
-              ? `Swap unit. The price stays ${money(b.pricePerNight)} a night.`
+              ? `Swap unit. The price stays ${money(b.pricePerNight)} a night${dearer ? ', except where a dearer room shows its own price' : ''}.`
               : 'No clean unit is free for this whole stay.'}
           </p>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {swaps.map((u) => (
-              <Button key={u.id} onClick={() => action.run(changeStay(data, b.id, { unitId: u.id }))}>
-                {[u.id, roomTypeOf(data, u.id).name, ...specsOf(data, u.id)].join(', ')}
-              </Button>
-            ))}
+            {swaps.map((u) => {
+              const price = priceAfterMove(data, b, u.id, role)
+              return (
+                <Button key={u.id} onClick={() => action.run(changeStay(data, b.id, { unitId: u.id }, role))}>
+                  {[u.id, roomTypeOf(data, u.id).name, ...specsOf(data, u.id)].join(', ')}
+                  {price !== b.pricePerNight && ` · ${money(price)} a night`}
+                </Button>
+              )
+            })}
           </div>
         </div>
         <ErrorNote>{action.error}</ErrorNote>

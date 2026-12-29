@@ -124,6 +124,7 @@ export default function Stage({ ref, data, layout, rooms, roomsToday, day, alert
   useEffect(() => {
     // Moving less means fewer pictures too
     ref.current?.setQuality(steady ? 'Low' : quality)
+    ref.current?.setSteady(steady)
   }, [ref, ready, quality, steady])
 
   return (

@@ -48,4 +48,13 @@
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-primary;
   }
+  /* A very long word with no space in it, in a name or a note, is broken at the end of the line. It never pushes the
+     page sideways. Words that fit are broken only at their spaces, as always. */
+  body {
+    overflow-wrap: anywhere;
+  }
+  /* A table keeps whole words in its columns. A cell with a word too long for that says so itself. */
+  table {
+    overflow-wrap: break-word;
+  }
 }

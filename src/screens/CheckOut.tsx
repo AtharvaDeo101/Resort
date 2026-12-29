@@ -11,6 +11,7 @@ import {
   billFor,
   can,
   changeStay,
+  chargedNights,
   chargeOverstay,
   checkOut,
   checkOutRefusal,
@@ -24,13 +25,14 @@ import {
   guestName,
   invoiceRooms,
   leaveEarly,
+  listedService,
   money,
-  nightsBetween,
   numbersOf,
   overstay,
   pageFooter,
   parseRupees,
   payRooms,
+  priceAfterMove,
   printTitle,
   refundDue,
   requestRefund,
@@ -41,7 +43,7 @@ import {
   specsOf,
   waiveOverstay,
 } from '../rules.ts'
-import type { Booking, Correction, Data, Guest, Paise, PaymentMode } from '../types.ts'
+import type { Booking, Correction, Data, Guest, Paise, PaymentMode, Role } from '../types.ts'
 import { saveFile } from '../saveFile.ts'
 import { Button, Card, ErrorNote, Field, Input, Label, MoneyInput, Page, Popup, PopupButtons, Select } from '../ui.tsx'
 import { type ScreenProps, useAction } from './props.ts'
@@ -200,7 +202,7 @@ function BillPage({ data, role, save, go, booking }: ScreenProps & { booking: Bo
             />
           )}
           {open && <ChargeForm key={`charge-${data.charges.length}`} data={data} booking={booking} save={save} />}
-          {staying && <StayForm key={`${booking.unitId}-${booking.checkOut}`} data={data} booking={booking} save={save} />}
+          {staying && <StayForm key={`${booking.unitId}-${booking.checkOut}`} data={data} role={role} booking={booking} save={save} />}
           <InvoiceForm key={JSON.stringify([guest.address, guest.email, guest.gstin])} data={data} guest={guest} save={save} />
         </div>
       </div>
@@ -459,7 +461,8 @@ function BillLines({ data, booking, bill, onWrong }: { data: Data; booking: Book
       </div>
       {booking.waived && (
         <p className="py-2 text-sm text-stone-600">
-          Extra nights to {shortDate(booking.waived.until)} not charged: {booking.waived.reason}
+          {bill.freeNights > 0 ? `${bill.freeNights} extra ${bill.freeNights === 1 ? 'night' : 'nights'}` : 'Extra nights'} to {shortDate(booking.waived.until)} not charged:{' '}
+          {booking.waived.reason}
         </p>
       )}
       {cancelled.length > 0 && (
@@ -597,6 +600,8 @@ function ChargeForm({ data, booking, save }: { data: Data; booking: Booking; sav
     // The plan assumes 18% for extras that are not on the list.
     action.run(addCharge(data, booking.id, { description: extra?.name ?? name, amount: paise, gstRate: extra?.gstRate ?? 18 }))
   }
+  // A listed service typed by hand, such as 'Dinner × 3', keeps the rate on the list
+  const rate = (extra ?? listedService(data.settings, name.replace(/\s+/g, ' ').trim()))?.gstRate ?? 18
   return (
     <Card title="Add a charge">
       <form onSubmit={submit} className="space-y-3">
@@ -613,7 +618,7 @@ function ChargeForm({ data, booking, save }: { data: Data; booking: Booking; sav
             <Input value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
         )}
-        <p className="text-sm text-stone-600">{extra?.gstRate ?? 18}% GST is added.</p>
+        <p className="text-sm text-stone-600">{rate}% GST is added.</p>
         <ErrorNote>{action.error}</ErrorNote>
         <Button type="submit" className="w-full">
           Add charge
@@ -623,7 +628,7 @@ function ChargeForm({ data, booking, save }: { data: Data; booking: Booking; sav
   )
 }
 
-function StayForm({ data, booking, save }: { data: Data; booking: Booking; save: (next: Data) => Promise<boolean> }) {
+function StayForm({ data, role, booking, save }: { data: Data; role: Role; booking: Booking; save: (next: Data) => Promise<boolean> }) {
   const action = useAction(save)
   const today = data.settings.demoDate
   const [until, setUntil] = useState(addDays(booking.checkOut > today ? booking.checkOut : today, 1))
@@ -631,11 +636,12 @@ function StayForm({ data, booking, save }: { data: Data; booking: Booking; save:
   const [offered, setOffered] = useState<string[]>([])
 
   const early = earlyCheckOut(data, booking)
-  const earlyNights = nightsBetween(booking.checkIn, early)
+  const earlyNights = chargedNights({ ...booking, checkOut: early })
+  const dearer = offered.some((unitId) => priceAfterMove(data, booking, unitId, role) !== booking.pricePerNight)
 
   const extend = async () => {
     if (until <= booking.checkOut) return action.setError(`Choose a date after ${shortDate(booking.checkOut)}`)
-    if (await action.run(changeStay(data, booking.id, { checkOut: until }))) return
+    if (await action.run(changeStay(data, booking.id, { checkOut: until }, role))) return
     const units = freeUnits(data, today, until, booking.adults + booking.children, booking.id, booking.extraBedPerNight > 0)
     setOffered(units.filter((u) => u.id !== booking.unitId && roomState(data, u.id) === 'Clean').map((u) => u.id))
   }
@@ -668,13 +674,19 @@ function StayForm({ data, booking, save }: { data: Data; booking: Booking; save:
         <ErrorNote>{action.error}</ErrorNote>
         {offered.length > 0 && (
           <div>
-            <p className="mb-2">Move to a free unit until {shortDate(until)}, at the same price per night:</p>
+            <p className="mb-2">
+              Move to a free unit until {shortDate(until)}, at the same price per night{dearer && ', except where a dearer room shows its own price'}:
+            </p>
             <div className="flex flex-wrap gap-2">
-              {offered.map((unitId) => (
-                <Button key={unitId} onClick={() => action.run(changeStay(data, booking.id, { unitId, checkOut: until }))}>
-                  {[unitId, ...specsOf(data, unitId)].join(', ')}
-                </Button>
-              ))}
+              {offered.map((unitId) => {
+                const price = priceAfterMove(data, booking, unitId, role)
+                return (
+                  <Button key={unitId} onClick={() => action.run(changeStay(data, booking.id, { unitId, checkOut: until }, role))}>
+                    {[unitId, ...specsOf(data, unitId)].join(', ')}
+                    {price !== booking.pricePerNight && ` · ${money(price)} a night`}
+                  </Button>
+                )
+              })}
             </div>
           </div>
         )}

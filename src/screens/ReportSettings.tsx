@@ -1,5 +1,6 @@
 import { FileDown } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { type Period, periods, type Range, rangeOf } from '../insights.ts'
 import { reportDate, type ReportKind, reportKinds, buildReport } from '../reports.ts'
 import ReportPaper from '../ReportPaper.tsx'
@@ -9,6 +10,8 @@ import { Button, Card, ErrorNote, Field, Input, OwnerOnly, Select } from '../ui.
 import type { ScreenProps } from './props.ts'
 
 const chosen = 'Choose dates'
+/** How many rows of each table are shown on the page. The PDF has them all. */
+const previewRows = 40
 const about: Record<ReportKind, string> = {
   'Complete report': 'All the other reports in one file, with an overview first.',
   Clients: 'Every client with contact details, bookings, nights, amount billed and balance.',
@@ -28,6 +31,9 @@ export default function ReportSettings({ data, role }: Pick<ScreenProps, 'data' 
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
   const paper = useRef<HTMLElement>(null)
+  // The whole report is drawn only while its PDF is being made. On the page, long tables stop after a few rows:
+  // drawing ten thousand rows there held the page still for many seconds.
+  const [whole, setWhole] = useState(false)
 
   const range = useMemo(() => (period === chosen ? dates : rangeOf(data, period)), [data, period, dates])
   const wrong = !range.from || !range.to ? 'Choose both dates' : range.from > range.to ? 'The first date must be before the last' : ''
@@ -40,12 +46,13 @@ export default function ReportSettings({ data, role }: Pick<ScreenProps, 'data' 
     setError('')
   }
   const generate = async () => {
-    if (!paper.current) return
     change()
     setMaking(true)
     // Lets the button show that it is working before the page is measured
     await new Promise((r) => setTimeout(r, 50))
     try {
+      flushSync(() => setWhole(true))
+      if (!paper.current) throw new Error('The report is not on the page')
       const { invoicePdf } = await import('../invoicePdf.ts')
       const name = `${title}, ${reportDate(range.from)} to ${reportDate(range.to)}`
       saveFile(await invoicePdf(paper.current, name, `${data.settings.resortName}, ${title.toLowerCase()}, ${reportDate(range.from)} to ${reportDate(range.to)}`), `${name}.pdf`)
@@ -53,6 +60,7 @@ export default function ReportSettings({ data, role }: Pick<ScreenProps, 'data' 
     } catch {
       setError('The PDF could not be made. Try again, or choose fewer days')
     }
+    setWhole(false)
     setMaking(false)
   }
 
@@ -102,10 +110,15 @@ export default function ReportSettings({ data, role }: Pick<ScreenProps, 'data' 
         <Card title="What will be in it">
           <div tabIndex={0} role="region" aria-label="The report" className="max-h-[70vh] overflow-auto rounded-lg border border-stone-300 bg-stone-200 p-3">
             <div className="mx-auto w-fit shadow-lg">
-              <ReportPaper ref={paper} settings={data.settings} title={title} range={range} sections={sections} />
+              <ReportPaper settings={data.settings} title={title} range={range} sections={sections} mostRows={previewRows} />
             </div>
           </div>
         </Card>
+      )}
+      {whole && (
+        <div hidden>
+          <ReportPaper ref={paper} settings={data.settings} title={title} range={range} sections={sections} />
+        </div>
       )}
     </div>
   )

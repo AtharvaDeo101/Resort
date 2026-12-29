@@ -8,12 +8,14 @@ import {
   can,
   cancelRooms,
   changeStay,
+  chargedNights,
   editBooking,
   findClash,
   groupOf,
   money,
   nightsBetween,
   parseRupees,
+  priceAfterMove,
   type Result,
   shortDate,
   specsOf,
@@ -75,16 +77,20 @@ export default function BookingDetails({
   const endingRooms = together && endable.length > 1 ? endable : [b]
   const held = endingRooms.reduce((n, x) => n + paidOn(x), 0)
   const today = data.settings.demoDate
-  const nights = nightsBetween(b.checkIn, b.checkOut)
+  const stayNights = nightsBetween(b.checkIn, b.checkOut)
+  // The nights on the bill: extra nights that were let off are not among them
+  const nights = chargedNights(b)
   const changed = next.unitId !== b.unitId || next.checkIn !== b.checkIn || next.checkOut !== b.checkOut
+  const movedPrice = next.unitId === b.unitId ? b.pricePerNight : priceAfterMove(data, b, next.unitId, role)
   const amount = held > 0 ? parseRupees(refund) : 0
-  const stillHere = b.status === 'Checked-in' && next.checkIn < today ? today : next.checkIn
+  // As changeStay looks: nights the stay already has cannot clash, new ones can
+  const stillHere = b.status !== 'Checked-in' ? next.checkIn : b.checkOut < today ? b.checkOut : today
 
   const submitChange = async (e: FormEvent) => {
     e.preventDefault()
     setProblem(
       await save(
-        changeStay(data, b.id, next),
+        changeStay(data, b.id, next, role),
         `${b.id} saved: ${next.unitId}, ${shortDate(next.checkIn)} to ${shortDate(next.checkOut)}.`,
       ),
     )
@@ -145,7 +151,7 @@ export default function BookingDetails({
           ['Mobile', guest?.mobile],
           ['Unit', [b.unitId, typeOf(b.unitId)?.name, ...specsOf(data, b.unitId)].join(', ')],
           ...(b.groupId ? [['Booked with', groupOf(data, b).filter((x) => x !== b).map((x) => `${x.unitId} (${x.id})`).join(', ')]] : []),
-          ['Stay', `${shortDate(b.checkIn)} to ${shortDate(b.checkOut)}, ${nights} night${nights === 1 ? '' : 's'}`],
+          ['Stay', `${shortDate(b.checkIn)} to ${shortDate(b.checkOut)}, ${stayNights} night${stayNights === 1 ? '' : 's'}${stayNights > nights ? `, ${stayNights - nights} not charged` : ''}`],
           ['Guests', `${b.adults} adult${b.adults === 1 ? '' : 's'}${b.children ? `, ${b.children} child${b.children === 1 ? '' : 'ren'}` : ''}`],
           ['Plan', `${b.mealPlan}, ${money(b.pricePerNight)} a night before GST`],
           ...(discountOf(b) ? [['Discount', `${money(discountOf(b))} off the stay${discountPercent(b) ? `, ${discountPercent(b)}%` : ''}`]] : []),
@@ -213,9 +219,15 @@ export default function BookingDetails({
               ))}
             </select>
           </label>
-          {typeOf(next.unitId) !== typeOf(b.unitId) && (
-            <p className="col-span-2 text-sm">The agreed price stays at {money(b.pricePerNight)} a night.</p>
-          )}
+          {typeOf(next.unitId) !== typeOf(b.unitId) &&
+            (movedPrice === b.pricePerNight ? (
+              <p className="col-span-2 text-sm">The agreed price stays at {money(b.pricePerNight)} a night.</p>
+            ) : (
+              <p className="col-span-2 text-sm">
+                This is a dearer room, so the price becomes {money(movedPrice)} a night. Only the owner can move a booking to a dearer room at the
+                agreed price.
+              </p>
+            ))}
           <button className="btn btn-primary col-span-2" disabled={!changed}>
             Save changes
           </button>

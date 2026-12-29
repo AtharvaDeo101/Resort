@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import AnimatedList from '@/components/react-bits/animated-list.tsx'
 import { search } from '../data.ts'
 import { Ticks } from '../filters.tsx'
@@ -24,16 +24,22 @@ function GuestList({ data, go }: ScreenProps) {
   const [wide] = useState(() => matchMedia('(min-width: 48rem)').matches)
   const [stays, setStays] = useState<string[]>([])
   const [kinds, setKinds] = useState<string[]>([])
-  const everyone = data.guests.map((guest) => {
-    const history = guestHistory(data, guest.id)
-    // A guest can be staying now and have another booking coming up
-    const now = [history.staying.length && 'Staying now', history.upcoming.length && 'Upcoming'].filter((x) => typeof x === 'string')
-    return { guest, ...history, now: now.length ? now : ['No booking now'], kind: history.past.length ? 'Returning' : 'No past stays' }
-  })
+  // Worked out once for these records, not again for every letter typed in the search box
+  const everyone = useMemo(
+    () =>
+      data.guests.map((guest) => {
+        const history = guestHistory(data, guest.id)
+        // A guest can be staying now and have another booking coming up
+        const now = [history.staying.length && 'Staying now', history.upcoming.length && 'Upcoming'].filter((x) => typeof x === 'string')
+        return { guest, ...history, now: now.length ? now : ['No booking now'], kind: history.past.length ? 'Returning' : 'No past stays' }
+      }),
+    [data],
+  )
+  const wanted = new Set(found)
   const guests = everyone
     .filter(
       (g) =>
-        found.includes(g.guest) &&
+        wanted.has(g.guest) &&
         (!stays.length || g.now.some((n) => stays.includes(n))) &&
         (!kinds.length || kinds.includes(g.kind)),
     )

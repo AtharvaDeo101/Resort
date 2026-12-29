@@ -2,7 +2,7 @@ import { type FormEvent, useState } from 'react'
 import AnimatedList from '@/components/react-bits/animated-list.tsx'
 import { lockBackup, openBackup } from '../backup.ts'
 import { isShared } from '../cloud.ts'
-import { getState, hasOwnerPassword, isOwnerPassword, replaceAll, setOwnerPassword } from '../data.ts'
+import { forgetUnread, getState, hasOwnerPassword, isOwnerPassword, replaceAll, setOwnerPassword, unreadRecords } from '../data.ts'
 import { deviceToday } from '../dates.ts'
 import { allImages, imageKeys, removeImages, saveImages } from '../idImages.ts'
 import { can, clearRecords, keepInvoiceNumbers } from '../rules.ts'
@@ -26,6 +26,7 @@ export default function RecordSettings(props: Props) {
         {/* With a shared database everyone has their own sign-in instead */}
         {!isShared && <Password />}
         <StartFresh {...props} />
+        {!isShared && <KeptAside />}
       </div>
       <Log data={props.data} />
     </div>
@@ -87,6 +88,45 @@ function SaveBackup() {
   )
 }
 
+/** Records that could not be read on an earlier day, which the app kept when the owner started again. */
+function KeptAside() {
+  const [text, setText] = useState(unreadRecords)
+  const [asking, setAsking] = useState(false)
+  if (text === null) return null
+  return (
+    <Card title="Records that could not be read">
+      <div className="space-y-3">
+        <p>
+          On an earlier day the records saved in this browser could not be read, and the app started again. They are still kept aside here,
+          {` ${Math.ceil(text.length / 1000).toLocaleString('en-IN')} thousand characters of them. `}
+          Download them for whoever looks after the app. They take up space the records need, so delete them here once they are safe elsewhere.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => saveFile(new Blob([text], { type: 'application/json' }), `sagar-records-unread-${deviceToday()}.json`)}>Download them</Button>
+          {asking ? (
+            <>
+              <Button
+                look="danger"
+                onClick={() => {
+                  forgetUnread()
+                  setText(null)
+                }}
+              >
+                Yes, delete them
+              </Button>
+              <Button onClick={() => setAsking(false)}>Keep them</Button>
+            </>
+          ) : (
+            <Button look="danger" onClick={() => setAsking(true)}>
+              Delete them
+            </Button>
+          )}
+        </div>
+      </div>
+    </Card>
+  )
+}
+
 function RestoreBackup() {
   const [file, setFile] = useState<File>()
   const [password, setPassword] = useState('')
@@ -101,8 +141,15 @@ function RestoreBackup() {
     setError('')
     if (!file) return setError('Choose the backup file')
     setBusy(true)
+    let text: string | undefined
     try {
-      setFound(await openBackup(await file.text(), password))
+      text = await file.text()
+    } catch {
+      // The browser's own sentence about this is long and unclear
+      setError('This file could not be read. It may have been changed or moved since it was chosen. Choose it again')
+    }
+    try {
+      if (text !== undefined) setFound(await openBackup(text, password))
     } catch (problem) {
       setError((problem as Error).message)
     }
@@ -118,8 +165,15 @@ function RestoreBackup() {
     } catch {
       return setError('Not restored. The scanned IDs could not be stored')
     }
-    const restored = keepInvoiceNumbers({ ...found.data, settings: { ...settings, demoDate } }, getState().data)
-    if (!(await replaceAll(restored, 'All records replaced from a backup'))) return setError(whyNot())
+    let done = false
+    try {
+      const restored = keepInvoiceNumbers({ ...found.data, settings: { ...settings, demoDate } }, getState().data)
+      done = await replaceAll(restored, 'All records replaced from a backup')
+    } catch {
+      // Never silence: the owner is waiting to see whether the records were replaced
+      return setError('Not restored. Something in this backup or in the present records could not be worked with, so nothing was changed')
+    }
+    if (!done) return setError(whyNot())
     await dropUnusedImages(getState().data).catch(() => {})
     setFound(undefined)
     setPassword('')

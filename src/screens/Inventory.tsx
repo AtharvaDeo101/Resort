@@ -250,7 +250,8 @@ function AddPopup({ data, role, save, onAdded, onClose }: ScreenProps & { onAdde
     if (loading) return action.setError('The photo is still loading. Try again in a moment')
     const form = new FormData(e.currentTarget)
     const text = (name: string) => String(form.get(name)).trim()
-    const whole = (name: string) => (text(name) ? Number(text(name)) : NaN)
+    // Digits only: Number() would read '1e3' as 1000 and '0x10' as 16
+    const whole = (name: string) => (/^\d{1,9}$/.test(text(name)) ? Number(text(name)) : NaN)
     const item = { name: text('name'), unitOfMeasure: text('unit'), lowStockLevel: whole('low'), photo }
     if (!(await action.run(addStockItem(data, item, whole('quantity'), role)))) return
     onAdded(item.name)
@@ -304,7 +305,7 @@ function RecordPopup({ data, role, save, item, onClose }: ScreenProps & { item: 
   const [quantity, setQuantity] = useState('')
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (await action.run(recordStock(data, item.id, Number(quantity), reason, role))) onClose()
+    if (await action.run(recordStock(data, item.id, /^\d{1,9}$/.test(quantity.trim()) ? Number(quantity) : NaN, reason, role))) onClose()
   }
   return (
     <Popup title={`${item.name}: ${stockLeft(data, item.id)} ${item.unitOfMeasure} left`} onClose={onClose}>

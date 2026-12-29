@@ -1,6 +1,7 @@
 // One locked file with every record and every scanned ID, for another disk or another computer.
 // It is encrypted with the owner's password, because it holds guests' details.
 
+import { recordsProblem } from './checkRecords.ts'
 import { withNewFields } from './data.ts'
 import type { Data } from './types.ts'
 
@@ -40,7 +41,7 @@ export async function lockBackup(data: Data, images: Image[], password: string):
   return JSON.stringify(file)
 }
 
-const lists = ['units', 'roomTypes', 'roomSpecs', 'guests', 'bookings', 'guestIds', 'charges', 'payments', 'repairBlocks', 'stockItems', 'stockMovements', 'staff', 'attendance'] as const
+const notComplete = 'This backup is not complete, so it was not used'
 
 /** Throws an Error with a sentence to show when the file or the password is wrong. */
 export async function openBackup(text: string, password: string): Promise<{ data: Data; images: Image[] }> {
@@ -57,10 +58,18 @@ export async function openBackup(text: string, password: string): Promise<{ data
   } catch {
     throw new Error('The password is wrong, or the file is damaged')
   }
-  const { data, pictures } = JSON.parse(new TextDecoder().decode(plain)) as { data: Data; pictures: { key: string; type: string; bytes: string }[] }
-  if (!data?.settings || !lists.every((name) => Array.isArray(data[name]))) throw new Error('This backup is not complete, so it was not used')
-  return {
-    data: withNewFields(data),
-    images: pictures.map(({ key, type, bytes }) => ({ key, image: new Blob([toBytes(bytes)], { type }) })),
+  // The file opened with the password, but what is inside is looked over like any other records: a file can be made
+  // by hand, and one from a faulty computer can hold anything.
+  let data: Data
+  let images: Image[]
+  try {
+    const inside = JSON.parse(new TextDecoder().decode(plain)) as { data: Data; pictures: { key: string; type: string; bytes: string }[] }
+    data = withNewFields(inside.data)
+    images = inside.pictures.map(({ key, type, bytes }) => ({ key: String(key), image: new Blob([toBytes(bytes)], { type: String(type) }) }))
+  } catch {
+    throw new Error(notComplete)
   }
+  const problem = recordsProblem(data)
+  if (problem) throw new Error(`${notComplete}. ${problem}`)
+  return { data, images }
 }

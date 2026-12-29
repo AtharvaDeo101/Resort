@@ -400,7 +400,7 @@ export default function Resort(props: ScreenProps) {
             <Choice name="Weather" options={['Clear', 'Rain', 'Fog']} value={choices.weather} set={(weather) => choose({ weather: weather as Weather })} />
             <label className="flex min-h-11 items-center gap-3">
               <input type="checkbox" className="size-5 accent-primary" checked={choices.steady} onChange={(e) => choose({ steady: e.target.checked })} />
-              Move less, for a slow computer
+              Move less: people and cars stand still. Also for a slow computer
             </label>
           </div>
         )}

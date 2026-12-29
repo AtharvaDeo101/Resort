@@ -11,8 +11,11 @@ export function DiscountInput({ value, onChange, price, limit }: { value: Discou
   const id = useId()
   const amount = discountIn === 'Amount'
   const typed = discount.trim() !== ''
-  const off = !typed || price === undefined ? null : amount ? parseRupees(discount) : percentOf(price, parsePercent(discount) ?? NaN)
-  const over = price !== undefined && off !== null && off * 100 > price * limit
+  const percent = parsePercent(discount)
+  // What is typed cannot be read yet, such as '.5' or '1500' as a percentage
+  const unread = typed && (amount ? parseRupees(discount) : percent) === null
+  const off = !typed || price === undefined || unread ? null : amount ? parseRupees(discount) : percentOf(price, percent!)
+  const over = unread || (price !== undefined && off !== null && off * 100 > price * limit)
   return (
     <fieldset className="min-w-0">
       <legend className="mb-1 text-sm">Discount on the whole stay</legend>
@@ -44,6 +47,7 @@ export function DiscountInput({ value, onChange, price, limit }: { value: Discou
         </div>
       </div>
       <p id={`${id}-note`} className={`mt-1 text-sm ${over ? 'font-medium text-red-700' : 'text-stone-600'}`}>
+        {unread && (amount ? 'Enter the discount in rupees. ' : 'Enter the discount as a number from 0 to 100. ')}
         {off !== null && !over && `${money(off)} comes off the room price once, not each night. `}
         {price === undefined ? `Up to ${limit}%.` : `Up to ${limit}%, which is ${money(Math.floor((price * limit) / 100))}.`}
       </p>

@@ -5,14 +5,18 @@ import { addDays } from './rules.ts'
 
 const store = new Map<string, string>()
 let full = false
+/** The most characters the store takes in all, as when a browser's space runs out. */
+let room = Infinity
 Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
   value: {
     getItem: (k: string) => store.get(k) ?? null,
     setItem: (k: string, v: string) => {
-      if (full) throw new Error('QuotaExceededError')
+      const others = [...store].filter(([key]) => key !== k).reduce((n, [key, value]) => n + key.length + value.length, 0)
+      if (full || others + k.length + v.length > room) throw new Error('QuotaExceededError')
       store.set(k, v)
     },
+    removeItem: (k: string) => void store.delete(k),
   },
 })
 
@@ -38,10 +42,11 @@ test('a change survives a refresh and Reset restores the starting data', async (
 test('data saved on an earlier day opens on today, with its records kept', async () => {
   const app = await open()
   const start = structuredClone(app.getState().data)
-  await app.save({ ...start, guests: start.guests.slice(1), settings: { ...start.settings, demoDate: addDays(deviceToday(), -2) } })
+  const extra = { id: 'g999', name: 'Kept Guest', mobile: '5550009999', notes: '' }
+  await app.save({ ...start, guests: [...start.guests, extra], settings: { ...start.settings, demoDate: addDays(deviceToday(), -2) } })
   const { data } = (await open()).getState()
   assert.equal(data.settings.demoDate, deviceToday())
-  assert.equal(data.guests.length, start.guests.length - 1)
+  assert.equal(data.guests.length, start.guests.length + 1)
   app.reset()
 })
 
@@ -57,11 +62,60 @@ test('a failed save changes nothing and says so', async () => {
   assert.equal(app.getState().error, '')
 })
 
-test('unreadable saved data falls back to the starting data', async () => {
+test('saved data that cannot be read is never saved over, and is kept aside when the owner starts again', async () => {
+  const good = (await open()).getState().data
+  // Cut off, complete but without its settings, and with a booking in a room that is gone
+  const damaged = [
+    '{broken',
+    JSON.stringify({ ...good, settings: undefined }),
+    JSON.stringify({ ...good, bookings: good.bookings.map((b, i) => (i ? b : { ...b, unitId: 'ZZZ' })) }),
+  ]
+  for (const text of damaged) {
+    store.clear()
+    store.set('sagar-demo-v2', text)
+    const app = await open()
+    assert.equal(app.getState().place, 'unread')
+    assert.match(app.getState().error, /could not be read/)
+    assert.equal(app.unreadRecords(), text)
+    // Nothing a screen does can save over them
+    assert.equal(await app.save(app.getState().data), false)
+    assert.equal(app.reset(), false)
+    assert.equal(store.get('sagar-demo-v2'), text)
+
+    assert.equal(app.startAgain(), true)
+    assert.equal(app.getState().place, 'open')
+    assert.equal(app.getState().data.units.length, 95)
+    assert.equal(store.get('sagar-demo-unread'), text)
+    assert.equal(app.unreadRecords(), text)
+    assert.ok(await app.save(app.getState().data))
+    app.forgetUnread()
+    assert.equal(app.unreadRecords(), null)
+  }
+  store.clear()
+})
+
+test('with no room to keep the unread records aside, starting again changes nothing', async () => {
   store.set('sagar-demo-v2', '{broken')
   const app = await open()
-  assert.equal(app.getState().data.units.length, 95)
-  assert.match(app.getState().error, /could not be read/)
+  // Room for the unread records once, but not twice, and not for the starting data beside them
+  room = 100
+  assert.equal(app.startAgain(), false)
+  room = Infinity
+  assert.equal(app.getState().place, 'unread')
+  assert.match(app.getState().error, /no room/)
+  assert.equal(store.get('sagar-demo-v2'), '{broken')
+  assert.equal(store.has('sagar-demo-unread'), false)
+  // Let go of them, as after downloading them
+  assert.equal(app.startAgain(false), true)
+  assert.equal(app.getState().place, 'open')
+  store.clear()
+})
+
+test('the app says how full the browser’s space for records is', async () => {
+  const app = await open()
+  assert.ok(await app.save(app.getState().data))
+  const { space } = app.getState()
+  assert.ok(space! > 0.005 && space! < 0.02, String(space))
   store.clear()
 })
 

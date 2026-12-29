@@ -6,10 +6,14 @@ import { resortGstin } from './rules.ts'
 import type { Range } from './insights.ts'
 import type { Settings } from './types.ts'
 
-type PaperProps = { settings: Settings; title: string; range: Range; sections: Section[]; ref?: Ref<HTMLElement> }
+/** With `mostRows`, each table stops there and says how many more there are: for looking at, not for the PDF. */
+type PaperProps = { settings: Settings; title: string; range: Range; sections: Section[]; mostRows?: number; ref?: Ref<HTMLElement> }
+
+/** A word too long for its column, such as an email address. It may be broken anywhere, or it would push the table off the paper. */
+const hasLongWord = (text: string) => text.split(/\s+/).some((word) => word.length > 28)
 
 /** A report on A4, shown on screen and copied into the PDF by invoicePdf.ts. Solid colours only, for that reason. */
-export default function ReportPaper({ settings, title, range, sections, ref }: PaperProps) {
+export default function ReportPaper({ settings, title, range, sections, mostRows, ref }: PaperProps) {
   const { resortName, resort } = settings
   const gstin = resortGstin(settings)
   return (
@@ -21,7 +25,7 @@ export default function ReportPaper({ settings, title, range, sections, ref }: P
           <p className="mt-1 text-[11px]">{range.from === range.to ? reportDate(range.from) : `${reportDate(range.from)} to ${reportDate(range.to)}`}</p>
         </div>
         <div className="max-w-[70mm] text-right">
-          <p className="text-[12px] font-bold">{resortName}</p>
+          <p className="text-[12px] font-bold wrap-anywhere">{resortName}</p>
           <p className="mt-0.5 text-[8.5px]">{resort.address.replaceAll('\n', ' ')}</p>
           {gstin && <p className="mt-0.5 text-[8.5px]">GST No. {gstin}</p>}
         </div>
@@ -29,14 +33,15 @@ export default function ReportPaper({ settings, title, range, sections, ref }: P
       <div className="px-[12mm] pt-[5mm] pb-[4mm]">
         <p>Made on {reportDate(settings.demoDate)}. For the owner only.</p>
         {sections.map((s) => (
-          <PaperSection key={s.title} {...s} />
+          <PaperSection key={s.title} {...s} mostRows={mostRows} />
         ))}
       </div>
     </article>
   )
 }
 
-function PaperSection({ title, note, figures, columns = [], rows, total, empty }: Section) {
+function PaperSection({ title, note, figures, columns = [], rows: all, total, empty, mostRows }: Section & { mostRows?: number }) {
+  const rows = mostRows && all && all.length > mostRows ? all.slice(0, mostRows) : all
   const right = columns.map((c) => c.startsWith('#'))
   const cell = (i: number) => `px-1.5 py-1 align-top ${right[i] ? 'text-right whitespace-nowrap' : 'text-left'}`
   return (
@@ -69,12 +74,19 @@ function PaperSection({ title, note, figures, columns = [], rows, total, empty }
               {rows.map((row, n) => (
                 <tr key={n} className="break-inside-avoid border-b border-[#dfe5e3]">
                   {row.map((text, i) => (
-                    <td key={i} className={`${/^\d{1,2} \w+ \d{4}$/.test(text) ? 'whitespace-nowrap' : 'wrap-break-word'} ${cell(i)}`}>
+                    <td key={i} className={`${/^\d{1,2} \w+ \d{4}$/.test(text) ? 'whitespace-nowrap' : hasLongWord(text) ? 'wrap-anywhere' : 'wrap-break-word'} ${cell(i)}`}>
                       {text}
                     </td>
                   ))}
                 </tr>
               ))}
+              {all && rows && all.length > rows.length && (
+                <tr>
+                  <td colSpan={columns.length} className="px-1.5 py-1.5 text-[#5b6662]">
+                    And {(all.length - rows.length).toLocaleString('en-IN')} more rows, which are all in the PDF.
+                  </td>
+                </tr>
+              )}
               {total && (
                 <tr className="break-inside-avoid">
                   {total.map((text, i) => (

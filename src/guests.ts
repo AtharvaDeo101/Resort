@@ -1,5 +1,5 @@
-import { billFor, checkGuestDetails, type GuestDetails, type Result } from './rules.ts'
-import { badMobile, cleanMobile, isGuestMobile } from './newBooking.ts'
+import { billFor, bookingsOfGuest, checkGuestDetails, type GuestDetails, type Result, tooLong } from './rules.ts'
+import { badMobile, cleanMobile, cleanName, isGuestMobile } from './newBooking.ts'
 import type { Booking, Data, GuestId, IdDocument } from './types.ts'
 
 export type PastId = Pick<GuestId, 'name' | 'idType' | 'last4'> & { stay: Booking; scan?: IdDocument }
@@ -22,7 +22,7 @@ export function pastIds(data: Data, booking: Booking): PastId[] {
 
 /** A guest's bookings, grouped as the desk thinks of them. Every booking lands in exactly one group. */
 export function guestHistory(data: Data, guestId: string) {
-  const own = data.bookings.filter((b) => b.guestId === guestId).toSorted((a, b) => a.checkIn.localeCompare(b.checkIn))
+  const own = bookingsOfGuest(data, guestId).toSorted((a, b) => a.checkIn.localeCompare(b.checkIn))
   const has = (...statuses: Booking['status'][]) => own.filter((b) => statuses.includes(b.status))
   const past = has('Checked-out').reverse()
   const notStayed = has('Cancelled', 'No-show').reverse()
@@ -43,8 +43,10 @@ export function saveGuest(
   change: { name: string; notes: string; mobile?: string } & Partial<GuestDetails>,
 ): Result {
   const guest = data.guests.find((g) => g.id === guestId)!
-  const name = change.name.trim()
+  const name = cleanName(change.name)
   if (!name) return { ok: false, reason: 'Enter the guest’s name' }
+  const long = tooLong(name, 100, 'the guest’s name') ?? tooLong(change.notes.trim(), 300, 'the notes')
+  if (long) return { ok: false, reason: long }
   const mobile = change.mobile === undefined ? guest.mobile : cleanMobile(change.mobile)
   if (!isGuestMobile(mobile)) return { ok: false, reason: badMobile }
   if (data.guests.some((g) => g.id !== guestId && g.mobile === mobile && g.name.toLowerCase() === name.toLowerCase()))

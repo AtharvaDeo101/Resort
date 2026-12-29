@@ -1,7 +1,7 @@
 // Shared look for every screen: buttons, fields, cards, labels and pop-ups.
 // Buttons and fields are at least 44 px high so they work on a phone.
 
-import { type ChangeEvent, type ComponentProps, type ReactNode, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type ChangeEvent, type ComponentProps, type ReactNode, useContext, useId, useLayoutEffect, useRef, useState } from 'react'
 import { BesideTitle } from './besideTitle.ts'
 import type { Look } from './property.ts'
 import { lookStyle } from './roomLook.ts'
@@ -51,6 +51,7 @@ export function MoneyInput({ value, onChange, ...rest }: MoneyInputProps) {
   const [cursor, setCursor] = useState<{ after: number }>()
   const shown = withCommas(value)
   const amount = parseRupees(shown)
+  const [leftOut, setLeftOut] = useState(false)
 
   useLayoutEffect(() => {
     if (!cursor || !input.current) return
@@ -63,6 +64,24 @@ export function MoneyInput({ value, onChange, ...rest }: MoneyInputProps) {
   const type = (e: ChangeEvent<HTMLInputElement>) => {
     const plain = (text: string) => text.replace(/[^\d.]/g, '')
     const { value: text, selectionStart } = e.target
+    // What was put in, between the parts of the box that stayed as they were
+    let head = 0
+    while (head < shown.length && head < text.length && shown[head] === text[head]) head++
+    let tail = 0
+    while (tail < shown.length - head && tail < text.length - head && shown[shown.length - 1 - tail] === text[text.length - 1 - tail]) tail++
+    const put = text.slice(head, text.length - tail)
+    // More than one letter at once is a paste, a drop or a suggestion filled in, and could hold anything. Dropping what
+    // is not a digit would turn '-500' into 500 and '1e5' into 15, so it goes in only when all of it is a plain amount.
+    if (put.length > 1) {
+      const amount = put.trim().replace(/^(₹|rs\.?|inr)\s*/i, '').replace(/\s*\/-$/, '').replace(/[,\s]/g, '')
+      const whole = (shown.slice(0, head) + amount + shown.slice(shown.length - tail)).replaceAll(',', '')
+      const fits = /^\d{1,9}(\.\d{1,2})?$/.test(amount) && /^\d{1,9}(\.\d{0,2})?$/.test(whole)
+      setLeftOut(!fits)
+      // Put back by hand: nothing changed for React to draw again
+      if (!fits) return void (e.target.value = shown)
+      onChange(withCommas(whole).replaceAll(',', ''))
+      return setCursor({ after: plain(shown.slice(0, head) + amount).length })
+    }
     const at = selectionStart ?? text.length
     let [before, after] = [plain(text.slice(0, at)), plain(text.slice(at))]
     // Only a comma was deleted, so the digit beside it goes instead
@@ -71,6 +90,7 @@ export function MoneyInput({ value, onChange, ...rest }: MoneyInputProps) {
       else before = before.slice(0, -1)
     }
     const next = withCommas(before + after).replaceAll(',', '')
+    setLeftOut(false)
     onChange(next)
     // Zeros dropped from the front move it back
     setCursor({ after: Math.max(0, before.length - Math.max(0, before.length + after.length - next.length)) })
@@ -81,7 +101,7 @@ export function MoneyInput({ value, onChange, ...rest }: MoneyInputProps) {
       <input ref={input} className={control} inputMode="decimal" autoComplete="off" aria-describedby={words} {...rest} value={shown} onChange={type} />
       {/* Hidden from the box's name, and read out as its description */}
       <span id={words} aria-hidden className="mt-1 block text-sm font-medium text-red-700 empty:hidden">
-        {amount !== null && rupeesInWords(amount)}
+        {leftOut ? 'What you pasted is not a plain amount, so it was left out. Type the amount.' : amount !== null && rupeesInWords(amount)}
       </span>
     </>
   )
@@ -218,15 +238,29 @@ export function OwnerOnly({ title }: { title: string }) {
 export function Popup(props: { title: string; wide?: boolean; onClose: () => void; children: ReactNode }) {
   const { title, wide, onClose, children } = props
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  // A layout effect, so the pop-up is closed while it is still on the page and the focus can go back
+  useLayoutEffect(() => {
     const dialog = ref.current
+    const opener = document.activeElement
     dialog?.showModal()
-    return () => dialog?.close()
+    return () => {
+      dialog?.close()
+      // Back to the button that opened it, so the keyboard carries on from there and not from the top of the page
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+    }
   }, [])
   return (
     <dialog
       ref={ref}
       aria-label={title}
+      onClose={(e) => {
+        // A second Escape straight after one that was turned into a question is not offered to the page: the browser
+        // closes the pop-up itself. Open it again, so what is on the screen and what the app thinks stay the same.
+        const dialog = e.currentTarget
+        if (e.target !== dialog || !dialog.isConnected || dialog.open) return
+        dialog.showModal()
+        onClose()
+      }}
       onCancel={(e) => {
         // Closing a file picker inside the pop-up also sends "cancel" here
         if (e.target !== e.currentTarget) return

@@ -63,7 +63,12 @@ export function EditGuest({ data, save, guest, onSaved, onCancel }: Props) {
   const [text, setText] = useState(start)
   const changed = JSON.stringify(text) !== JSON.stringify(start)
   const submit = async () => {
-    if (await action.run(saveGuest(data, guest.id, text))) onSaved?.(text.mobile)
+    const result = saveGuest(data, guest.id, text)
+    if (!(await action.run(result))) return
+    // Show what was saved, which may be written differently from what was typed: '+91 55500 00101' is kept as 5550000101
+    const saved = result.ok ? result.data.guests.find((g) => g.id === guest.id) : undefined
+    if (saved) setText({ mobile: saved.mobile, name: saved.name, email: saved.email ?? '', address: saved.address ?? '', gstin: saved.gstin ?? '', notes: saved.notes })
+    onSaved?.(saved?.mobile ?? text.mobile)
   }
   return (
     <div

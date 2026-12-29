@@ -1,10 +1,11 @@
 import type { ISODate } from './types.ts'
 
-/** Today on this device's own clock, not in UTC. */
+/**
+ * Today at the resort, which is in India (five and a half hours ahead of UTC, all year), whatever time zone this device
+ * is set to. So a payment gets the resort's date on a phone abroad too, and it agrees with the shared database.
+ */
 export function deviceToday(): ISODate {
-  const d = new Date()
-  const two = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+  return new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)
 }
 
 /** '2026-12-23' as 'Wed, 23 Dec 2026'. */

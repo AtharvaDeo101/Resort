@@ -25,9 +25,10 @@ function compare<T extends Row>(before: T[], after: T[]) {
 function bookingChange(data: Data, from: Booking, to: Booking): string {
   const who = `${to.id}, ${guestName(data, to.guestId)}`
   if (from.status !== to.status) return `${who}: ${to.status.toLowerCase()}${to.closed?.invoiceNo ? `, invoice ${to.closed.invoiceNo}` : ''}`
-  if (from.unitId !== to.unitId || from.checkIn !== to.checkIn || from.checkOut !== to.checkOut)
-    return `${who}: now ${to.unitId}, ${shortDate(to.checkIn)} to ${shortDate(to.checkOut)}, was ${from.unitId}, ${shortDate(from.checkIn)} to ${shortDate(from.checkOut)}`
+  // Before the dates: letting nights off moves the check-out too, and the reason is what matters
   if (to.waived && from.waived?.until !== to.waived.until) return `${who}: extra nights to ${shortDate(to.waived.until)} not charged, ${to.waived.reason}`
+  if (from.unitId !== to.unitId || from.checkIn !== to.checkIn || from.checkOut !== to.checkOut)
+    return `${who}: now ${to.unitId}, ${shortDate(to.checkIn)} to ${shortDate(to.checkOut)}, was ${from.unitId}, ${shortDate(from.checkIn)} to ${shortDate(from.checkOut)}${to.pricePerNight !== from.pricePerNight ? `, price now ${money(to.pricePerNight)} a night` : ''}`
   return `${who}: booking details changed`
 }
 

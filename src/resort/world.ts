@@ -656,6 +656,10 @@ export function createWorld(host: HTMLElement, events: Events, start: { quality:
   let mode = start.mode
   let weather = start.weather
   let quality = start.quality
+  /** Asked to move less, by the device or by the tick box. */
+  let steady = start.steady
+  /** Seconds the people and cars have stood still for it. */
+  let held = 0
   let light: Light = lightAt(hourFor(mode))
   let blend: { from: Light; at: number; sunFrom: Vector3 } | undefined
   let hour = hourFor(mode)
@@ -752,7 +756,7 @@ export function createWorld(host: HTMLElement, events: Events, start: { quality:
   let touched = false
   const walk = { at: new Vector3(gate.x - 2, 1.68, 46), turn: Math.PI, nod: 0, keys: new Set<string>() }
   const fly = (to: Vector3, lookTo: Vector3, long = 1300) => {
-    flight = { from: camera.position.clone(), to, lookFrom: controls.target.clone(), lookTo, at: performance.now(), long: start.steady ? 1 : long }
+    flight = { from: camera.position.clone(), to, lookFrom: controls.target.clone(), lookTo, at: performance.now(), long: steady ? 1 : long }
   }
   /** Where to stand and look so that all these points are in the picture, seen from this side. */
   function fit(points: Vector3[], way: Vector3, room = 1.04): [Vector3, Vector3] {
@@ -1049,7 +1053,12 @@ export function createWorld(host: HTMLElement, events: Events, start: { quality:
       sunMoves(now)
       lightAt_ = now + 1000
     }
-    life.update(dt)
+    if (!steady) life.update(dt)
+    else if ((held += dt) >= 15) {
+      // Moving less: people and cars take their new places four times a minute, in one go, and are never seen on the way
+      for (let left = held; left > 0; left -= 0.1) life.update(Math.min(0.1, left))
+      held = 0
+    }
     drawMoving(dt)
     if (viewName === 'walk') stroll(dt)
     else {
@@ -1276,6 +1285,9 @@ export function createWorld(host: HTMLElement, events: Events, start: { quality:
       applyLight(light)
     },
     setQuality,
+    setSteady(next: boolean) {
+      steady = next
+    },
     look,
     focus,
     zoom,

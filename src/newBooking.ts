@@ -6,13 +6,17 @@ import {
   checkGuestDetails,
   clashReason,
   discountRefusal,
+  farRefusal,
   findClash,
+  guestCount,
   type GuestDetails,
+  isDate,
   nightsBetween,
   noExtraBed,
   percentOf,
   roomHolds,
   takesExtraBed,
+  tooLong,
   type NewPayment,
   type Result,
   roomTypeOf,
@@ -50,7 +54,8 @@ const refuse = (reason: string): Result => ({ ok: false, reason })
 /** '+91 55500 00101' and '05550000101' become '5550000101'. '+44 7700 900123' becomes '+447700900123'. */
 export function cleanMobile(text: string): string {
   const digits = text.replace(/\D/g, '')
-  if (/^\s*(\+|00)/.test(text)) {
+  // 00 is another way to write +, but only in front of a whole number with its country code
+  if (/^\s*\+/.test(text) || (/^\s*00/.test(text) && digits.length >= 12)) {
     const full = text.trim().startsWith('+') ? digits : digits.slice(2)
     return full.startsWith('91') ? full.slice(2) : `+${full}`
   }
@@ -59,7 +64,7 @@ export function cleanMobile(text: string): string {
 }
 
 /** 10 digits for India, or a country code and 7 to 15 digits in all. */
-export const isGuestMobile = (mobile: string) => /^(\d{10}|\+[1-9]\d{6,14})$/.test(mobile)
+export const isGuestMobile = (mobile: string) => /^([1-9]\d{9}|\+[1-9]\d{6,14})$/.test(mobile)
 export const badMobile = 'Enter a 10-digit mobile number, or + and the country code for another country'
 
 /** As it is dialled from anywhere. */
@@ -69,7 +74,10 @@ export const fullMobile = (mobile: string) => (mobile.startsWith('+') ? mobile :
 export const guestsByMobile = (data: Data, mobile: string): Guest[] =>
   data.guests.filter((g) => g.mobile === cleanMobile(mobile))
 
-const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+/** As it is saved: no spaces at the ends, and one between the words. */
+export const cleanName = (name: string) => name.replace(/\s+/g, ' ').trim()
+
+const sameName = (a: string, b: string) => cleanName(a).toLowerCase() === cleanName(b).toLowerCase()
 
 /** Someone already saved: the one picked, or the same name on the same mobile, or with no name typed, whoever has the mobile. */
 function knownGuest(data: Data, n: NewBooking, mobile: string): Guest | undefined {
@@ -85,8 +93,10 @@ export function nextBookingId(data: Data): string {
 
 export function datesRefusal(data: Data, checkIn: ISODate, checkOut: ISODate): string | null {
   if (!checkIn || !checkOut) return 'Enter both dates'
+  if (!isDate(checkIn) || !isDate(checkOut)) return 'One of the dates is not a day of the calendar. Choose the dates again'
   if (checkIn < data.settings.demoDate) return 'Check-in cannot be in the past'
-  return checkOut <= checkIn ? 'Check-out must be after check-in' : null
+  if (checkOut <= checkIn) return 'Check-out must be after check-in'
+  return farRefusal(data.settings.demoDate, checkIn, checkOut, 'stay')
 }
 
 /** Why the chosen unit cannot take this stay, or null if it can. */
@@ -94,7 +104,7 @@ export function unitRefusal(data: Data, n: NewBooking): string | null {
   if (!data.units.some((u) => u.id === n.unitId)) return 'Choose a unit'
   if (n.extraBed && !takesExtraBed(data, n.unitId)) return noExtraBed(n.unitId)
   const most = roomHolds(data, n.unitId, n.extraBed)
-  if (n.adults + n.children > most) return `${n.unitId} holds ${most} guests at most`
+  if (n.adults + n.children > most) return `${n.unitId} holds ${guestCount(most)} at most`
   const clash = findClash(data, n.unitId, n.checkIn, n.checkOut)
   return clash && clashReason(data, clash)
 }
@@ -136,6 +146,8 @@ export function createBooking(data: Data, n: NewBooking): Result {
   if (!isGuestMobile(mobile)) return refuse(badMobile)
   const known = knownGuest(data, n, mobile)
   if (!known && !n.name.trim()) return refuse('Enter the guest’s name')
+  const long = (known ? null : tooLong(cleanName(n.name), 100, 'the guest’s name')) ?? tooLong(n.requests?.trim() ?? '', 300, 'the requests') ?? tooLong(n.details?.notes.trim() ?? '', 300, 'the notes')
+  if (long) return refuse(long)
   const checked = checkGuestDetails(n.details ?? { address: '', email: '', gstin: '' })
   if (!known && !checked.ok) return checked
   if (!Number.isInteger(n.adults) || n.adults < 1) return refuse('A booking needs at least one adult')
@@ -151,7 +163,7 @@ export function createBooking(data: Data, n: NewBooking): Result {
 
   const guest: Guest = known ?? {
     id: `g${Math.max(0, ...data.guests.map((g) => Number(g.id.slice(1)) || 0)) + 1}`,
-    name: n.name.trim(),
+    name: cleanName(n.name),
     mobile,
     notes: n.details?.notes.trim() ?? '',
     ...(n.details && checked.ok ? checked.details : {}),
@@ -265,7 +277,7 @@ export function roomsRefusal(data: Data, stay: Stay): string | null {
   if (shareGuests(data, unitIds, adults, children, stay.extraBeds)) return null
   const most = unitIds.reduce((n, id) => n + roomHolds(data, id, stay.extraBeds.includes(id)), 0)
   return unitIds.length === 1
-    ? `${unitIds[0]} holds ${most} guests at most`
+    ? `${unitIds[0]} holds ${guestCount(most)} at most`
     : `These rooms hold ${most} guests at most, and this booking has ${adults + children}`
 }
 

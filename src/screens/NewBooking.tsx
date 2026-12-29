@@ -21,6 +21,8 @@ import {
 import { noFilters, photoOf } from '../roomLook.ts'
 import {
   addDays,
+  isDate,
+  MAX_AHEAD,
   type Bill,
   checkGuestDetails,
   type DiscountKind,
@@ -46,7 +48,9 @@ const last = steps.length - 1
 
 const startForm = ({ data, params }: Pick<ScreenProps, 'data' | 'params'>) => {
   const today = data.settings.demoDate
-  const checkIn = params.date >= today ? params.date : today
+  // The date comes from the address, where anything can be typed: only a real day from today on is used
+  const asked = params.date ?? ''
+  const checkIn = isDate(asked) && asked >= today && asked <= addDays(today, MAX_AHEAD) ? asked : today
   const guest = data.guests.find((g) => g.id === params.guest)
   return {
     mobile: guest?.mobile ?? '',
@@ -82,14 +86,21 @@ export type BookingForm = ReturnType<typeof startForm>
 type Draft = { form: BookingForm; step: number; filters: typeof noFilters }
 
 /** What was typed before leaving this screen, unless a guest, room or date was just picked for a new one. */
-function openDraft({ data, params }: Pick<ScreenProps, 'data' | 'params'>): Draft | null {
+function openDraft({ data, params }: Pick<ScreenProps, 'data' | 'params'>): (Draft & { moved?: true }) | null {
   const draft = Object.keys(params).length ? null : loadDraft<Draft>()
-  if (!draft) return null
+  if (!draft || typeof draft.form !== 'object' || draft.form === null) return null
   const fresh = startForm({ data, params })
   const form = { ...fresh, ...draft.form }
-  // Left since an earlier day
-  if (form.checkIn < fresh.checkIn) Object.assign(form, { checkIn: fresh.checkIn, checkOut: fresh.checkOut })
-  return { ...draft, form }
+  // Rooms and services may have been removed in Settings since it was typed
+  const isRoom = (id: string) => data.units.some((u) => u.id === id)
+  if (!Array.isArray(form.unitIds) || !Array.isArray(form.extraBeds) || typeof form.quantities !== 'object' || !isDate(form.checkIn) || !isDate(form.checkOut)) return null
+  form.unitIds = form.unitIds.filter(isRoom)
+  form.extraBeds = form.extraBeds.filter(isRoom)
+  form.quantities = Object.fromEntries(Object.entries(form.quantities ?? {}).filter(([name]) => data.settings.extras.some((e) => e.name === name)))
+  // Left since an earlier day: the stay starts today, and still ends when it was going to if that is later
+  if (form.checkIn >= fresh.checkIn) return { ...draft, form }
+  Object.assign(form, { checkIn: fresh.checkIn, checkOut: form.checkOut > fresh.checkIn ? form.checkOut : fresh.checkOut })
+  return { ...draft, form, moved: true }
 }
 
 export default function NewBooking({ data, params, go, save }: ScreenProps) {
@@ -255,7 +266,7 @@ export default function NewBooking({ data, params, go, save }: ScreenProps) {
 
         {resumed && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary-100 bg-primary-50 px-4 py-2 text-primary-dark">
-            <span>This is the booking you had started.</span>
+            <span>This is the booking you had started.{draft?.moved && ' Its check-in day has passed, so it now starts today. Check the dates.'}</span>
             <Button
               onClick={() => {
                 saveDraft(null)

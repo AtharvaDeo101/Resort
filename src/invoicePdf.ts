@@ -18,7 +18,7 @@ type Colour = [number, number, number]
 type Box = { left: number; top: number; width: number; height: number }
 type Item = Box &
   (
-    | { kind: 'text'; text: string; size: number; weight: string; colour: Colour; right: boolean }
+    | { kind: 'text'; text: string; size: number; weight: string; colour: Colour; right: boolean; family: string }
     | { kind: 'rule'; colour: Colour }
     /** Corners from the top left, clockwise. */
     | { kind: 'panel'; fill?: Colour; line?: Colour; thick: number; corners: number[] }
@@ -34,6 +34,15 @@ const colourOf = (css: string): Colour => {
 /** The lines a piece of text was broken into, each with its place. */
 function linesOf(node: Text): { text: string; box: DOMRect }[] {
   const range = document.createRange()
+  const first = node.data.search(/\S/)
+  if (first < 0) return []
+  const end = node.data.trimEnd().length
+  range.setStart(node, first)
+  range.setEnd(node, end)
+  // One box is one line, which nearly all text is. Only text on several lines is gone through letter by letter:
+  // a long report has a hundred thousand pieces of text
+  const boxes = range.getClientRects()
+  if (boxes.length === 1) return [{ text: node.data.slice(first, end).replace(/\s+/g, ' '), box: boxes[0] }]
   const lines: { from: number; to: number; top: number }[] = []
   for (let i = 0; i < node.data.length; i++) {
     if (/\s/.test(node.data[i])) continue
@@ -101,7 +110,7 @@ function itemsIn(root: HTMLElement, origin: DOMRect): Item[] {
     for (const node of element.childNodes)
       if (node instanceof Text)
         for (const { text, box: line } of linesOf(node))
-          items.push({ ...place(line), kind: 'text', text, size: parseFloat(style.fontSize), weight: style.fontWeight, colour: colourOf(style.color), right: style.textAlign === 'right' || getComputedStyle(element.parentElement!).display === 'flex' })
+          items.push({ ...place(line), kind: 'text', text, size: parseFloat(style.fontSize), weight: style.fontWeight, colour: colourOf(style.color), right: style.textAlign === 'right' || getComputedStyle(element.parentElement!).display === 'flex', family: style.fontFamily })
   }
   return items
 }
@@ -153,6 +162,33 @@ function smaller({ image, width, height }: Box & { image: HTMLImageElement }): s
   return canvas.toDataURL('image/png')
 }
 
+/** How many times the printed size a line of text is drawn at, when it has to go in as a picture. */
+const sharp = 4
+
+/**
+ * A line of text as a picture, drawn by the browser. For names in Devanagari, Arabic and other scripts, and for emoji:
+ * Montserrat has none of their letters, and the PDF writer cannot join such letters the way those scripts need.
+ * `above` is the space kept over and under the line, in CSS pixels, for marks that reach past it.
+ */
+function textPicture(item: Item & { kind: 'text' }): { url: string; width: number; height: number; above: number } | null {
+  const above = item.size * 0.35
+  const canvas = document.createElement('canvas')
+  const pen = canvas.getContext('2d')
+  if (!pen) return null
+  const font = `${item.weight} ${item.size * sharp}px ${item.family || 'sans-serif'}`
+  pen.font = font
+  const width = Math.max(item.width, pen.measureText(item.text).width / sharp) + 2
+  const height = item.height + above * 2
+  canvas.width = Math.ceil(width * sharp)
+  canvas.height = Math.ceil(height * sharp)
+  // Setting the size clears the pen
+  pen.font = font
+  pen.fillStyle = `rgb(${item.colour.join(',')})`
+  pen.textBaseline = 'alphabetic'
+  pen.fillText(item.text, 0, (above + item.size * ascent) * sharp)
+  return { url: canvas.toDataURL('image/png'), width, height, above }
+}
+
 async function base64(url: string): Promise<string> {
   const response = await fetch(url)
   if (!response.ok) throw new Error('The font could not be loaded')
@@ -170,6 +206,20 @@ export async function invoicePdf(article: HTMLElement, title: string, footer: st
   for (const [i, weight] of ['500', '600', '700'].entries()) {
     pdf.addFileToVFS(`${weight}.ttf`, fonts[i] as string)
     pdf.addFont(`${weight}.ttf`, 'Montserrat', weight)
+  }
+
+  /** Whether Montserrat has every letter of this text. Asked once for each letter, however often it comes. */
+  const known = new Map<number, boolean>()
+  pdf.setFont('Montserrat', '500')
+  const letters = (pdf.getFont() as unknown as { metadata?: { cmap?: { unicode?: { codeMap?: Record<number, number> } } } }).metadata?.cmap?.unicode?.codeMap
+  const writable = (text: string): boolean => {
+    if (!letters) return true
+    for (const letter of text) {
+      const code = letter.codePointAt(0)!
+      if (!known.has(code)) known.set(code, code <= 32 || !!letters[code])
+      if (!known.get(code)) return false
+    }
+    return true
   }
 
   // A copy off the screen, because the one for printing is hidden and has no size
@@ -236,6 +286,9 @@ export async function invoicePdf(article: HTMLElement, title: string, footer: st
       pdf.rect(x, y, item.width * MM, item.height * MM, 'F')
     } else if (item.kind === 'image') {
       if (item.image.naturalWidth) pdf.addImage(smaller(item), 'PNG', x, y, item.width * MM, item.height * MM)
+    } else if (!writable(item.text)) {
+      const picture = textPicture(item)
+      if (picture) pdf.addImage(picture.url, 'PNG', x, y - picture.above * MM, picture.width * MM, picture.height * MM)
     } else {
       pdf.setFont('Montserrat', ['600', '700'].includes(item.weight) ? item.weight : '500')
       pdf.setFontSize(item.size * 0.75)
@@ -259,9 +312,21 @@ export async function invoicePdf(article: HTMLElement, title: string, footer: st
     pdf.setFont('Montserrat', '500')
     pdf.setFontSize(7)
     pdf.setTextColor(...grey)
-    pdf.text(footer, 16, 297 - margin / 2 + 1)
     const page = `Page ${i + 1} of ${sheets.length}`
     pdf.text(page, 210 - 16 - pdf.getTextWidth(page), 297 - margin / 2 + 1)
+    // The footer stops short of the page number, however long the resort's name is
+    const room = 210 - 32 - pdf.getTextWidth(page) - 6
+    const base = 297 - margin / 2 + 1
+    if (!writable(footer)) {
+      const size = 7 / 0.75
+      const picture = textPicture({ kind: 'text', text: footer, size, weight: '500', colour: grey, right: false, family: 'Montserrat, sans-serif', left: 0, top: 0, width: 0, height: size * 1.3 })
+      if (picture) pdf.addImage(picture.url, 'PNG', 16, base - (picture.above + size * ascent) * MM, Math.min(picture.width * MM, room), picture.height * MM * Math.min(1, room / (picture.width * MM)))
+    } else {
+      let line = footer
+      const dots = writable('…') ? '…' : '...'
+      for (let kept = footer.length - 1; kept > 8 && pdf.getTextWidth(line) > room; kept--) line = footer.slice(0, kept).trimEnd() + dots
+      pdf.text(line, 16, base)
+    }
   })
   return pdf.output('blob')
 }

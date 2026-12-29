@@ -19,8 +19,9 @@ export default function Settings(props: ScreenProps) {
   const [saved, setSaved] = useState(false)
   if (!can(props.role, 'settings')) return <OwnerOnly title="Settings" />
   const { settings, roomTypes } = props.data
-  // Start the form again when the saved values change, for example after Reset. The date and the scan switches are not on the form.
-  const key = JSON.stringify([{ ...settings, demoDate: '', twoSidedIds: [], scannerOff: undefined }, roomTypes])
+  // Start the form again when the saved values change, for example after Reset. The date, the scan switches, the layout
+  // of the rooms and the invoice numbers are not on the form, so saving those must not throw away what is typed in it.
+  const key = JSON.stringify([{ ...settings, demoDate: '', twoSidedIds: [], scannerOff: undefined, layout: undefined, invoicesUsed: undefined }, roomTypes])
   return (
     <Page title="Settings">
       <div role="group" aria-label="Settings to show" className="flex flex-wrap gap-2">

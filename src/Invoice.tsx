@@ -104,8 +104,8 @@ function Invoice({ data, bookings }: InvoiceProps) {
         <div className="relative -mb-[5mm] flex w-[46mm] shrink-0 items-center justify-center self-stretch rounded-b-2xl bg-primary-dark px-4 pt-[4mm]">
           <img src={screenLogo(resort)} alt="" className="h-auto max-h-[36mm] w-full object-contain" />
         </div>
-        <div className="flex-1 pt-[10mm] pb-3">
-          <p className="text-[20px] leading-none font-bold text-primary-dark">{resortName}</p>
+        <div className="min-w-0 flex-1 pt-[10mm] pb-3 wrap-anywhere">
+          <p className="text-[20px] leading-tight font-bold text-primary-dark">{resortName}</p>
           <address className="mt-2.5 text-[9.5px] leading-[1.65] not-italic">
             {resort.address.split('\n').map((line) => (
               <p key={line}>{line}</p>
@@ -268,7 +268,8 @@ function Invoice({ data, bookings }: InvoiceProps) {
         </section>
       )}
 
-      <footer className="mt-auto break-inside-avoid pt-4">
+      {/* Never alone on a last page: what stands above it comes along */}
+      <footer className="mt-auto break-inside-avoid break-before-avoid pt-4">
         <p className="text-[12px] font-semibold text-primary-dark">
           {confirmed ? `We look forward to welcoming you to ${resortName}.` : `Thank you for choosing ${resortName}.`}
         </p>
@@ -303,6 +304,9 @@ function RoomLines({ data, booking: b, bill, heading }: { data: Data; booking: B
       )}
       {bill.extraBed > 0 && (
         <Item name="Extra bed" date="" nights={bill.nights} rate={b.extraBedPerNight} gst={bill.roomGstRate} amount={bill.extraBed} />
+      )}
+      {bill.freeNights > 0 && b.waived && (
+        <Item name="Extra nights, not charged" date={`to ${shortDate(b.waived.until)}`} nights={bill.freeNights} rate={0} gst={bill.roomGstRate} amount={0} />
       )}
       {bill.extras.length > 0 && !heading && <GroupRow>{stayed ? 'Additional services' : 'Charges'}</GroupRow>}
       {bill.extras.map((e) => (

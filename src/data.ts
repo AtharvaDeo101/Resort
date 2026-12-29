@@ -1,7 +1,9 @@
+import { recordsProblem } from './checkRecords.ts'
 import { CloudError, isShared, loadChanges, onSignIn, sendChanges } from './cloud.ts'
 import { deviceToday } from './dates.ts'
 import { changes, withLog } from './log.ts'
 import { cleanMobile } from './newBooking.ts'
+import { noteSaved } from './pressGuard.ts'
 import { allRecords, changedRecords, type Loaded, type Records, toData, withChanges } from './records.ts'
 import { clearRecords, closeOldBookings } from './rules.ts'
 import { sampleData, startingResort, startingSpecs, startingTwoSided } from './sample.ts'
@@ -10,6 +12,10 @@ import type { Data, Extra, Role, RoomSpec, Unit } from './types.ts'
 // Keeps the records: in the shared database when it is set up (see cloud.ts), otherwise in this browser.
 // Change the version when the record types change, so old saved data is not loaded into new screens.
 const KEY = 'sagar-demo-v2'
+/** Records that could not be read, kept aside as they were when the owner started again. */
+const UNREAD_KEY = 'sagar-demo-unread'
+/** About what a browser gives one site, in characters. */
+const SPACE = 5_200_000
 const ROLE_KEY = 'sagar-demo-role'
 const LOCK_KEY = 'sagar-owner-lock'
 const DRAFT_KEY = 'sagar-booking-draft'
@@ -17,8 +23,10 @@ const DRAFT_KEY = 'sagar-booking-draft'
 type State = {
   data: Data
   error: string
-  /** With a shared database, the records can be used only when this is 'open'. */
-  place: 'open' | 'starting' | 'signed-out' | 'no-access' | 'empty'
+  /** The records can be used only when this is 'open'. 'unread': what this browser saved cannot be read, and must not be saved over. */
+  place: 'open' | 'starting' | 'signed-out' | 'no-access' | 'empty' | 'unread'
+  /** Only without a shared database: how full this browser's space for records is, from 0 to 1. */
+  space?: number
   /** Only with a shared database: who is signed in, whether a save is on its way, and whether the internet is gone. */
   user?: { name: string; role: Role }
   saving?: boolean
@@ -29,15 +37,35 @@ let state: State = isShared ? { data: sampleData(deviceToday()), error: '', plac
 const listeners = new Set<() => void>()
 
 function load(): State {
+  let saved: string | null = null
   try {
-    const saved = localStorage.getItem(KEY)
-    if (!saved) return { data: sampleData(deviceToday()), error: '', place: 'open' }
-    const data = withNewFields(JSON.parse(saved))
-    // Saved on an earlier day: move on to today. Never back, or saved records could sit in the future.
-    if (data.settings.demoDate < deviceToday()) data.settings.demoDate = deviceToday()
-    return { data: withoutRemovedStock(data), error: '', place: 'open' }
+    saved = localStorage.getItem(KEY)
   } catch {
-    return { data: sampleData(deviceToday()), error: 'Saved data could not be read. Showing the starting data.', place: 'open' }
+    // A browser that keeps nothing: the starting data shows, and saving will say why it cannot
+  }
+  if (!saved) return { data: sampleData(deviceToday()), error: '', place: 'open' }
+  let problem: string | null
+  try {
+    const data = withNewFields(JSON.parse(saved))
+    problem = recordsProblem(data)
+    if (!problem) {
+      // Saved on an earlier day: move on to today. Never back, or saved records could sit in the future.
+      if (data.settings.demoDate < deviceToday()) data.settings.demoDate = deviceToday()
+      return { data: withoutRemovedStock(data), error: '', place: 'open', space: spaceTaken(saved.length) }
+    }
+  } catch {
+    problem = 'The saved text is cut off or damaged'
+  }
+  // Nothing is shown from them and nothing is saved over them, until the owner has chosen what to do
+  return { data: sampleData(deviceToday()), error: `The saved records could not be read. ${problem}.`, place: 'unread' }
+}
+
+/** How full the browser's space is, with the records this long and whatever is kept aside. */
+function spaceTaken(records: number): number {
+  try {
+    return (records + (localStorage.getItem(UNREAD_KEY)?.length ?? 0)) / SPACE
+  } catch {
+    return records / SPACE
   }
 }
 
@@ -111,14 +139,78 @@ export async function replaceAll(next: Data, note: string): Promise<boolean> {
 }
 
 function store(data: Data): boolean {
+  // Never over records that could not be read: they may be the only copy
+  if (state.place === 'unread') return false
+  let space: number
   try {
-    localStorage.setItem(KEY, JSON.stringify({ ...data, revision: undefined }))
+    const text = JSON.stringify({ ...data, revision: undefined })
+    localStorage.setItem(KEY, text)
+    space = spaceTaken(text.length)
   } catch {
     setState({ ...state, error: 'Not saved. This browser refused to store the change, so nothing was changed.' })
     return false
   }
-  setState({ data, error: '', place: 'open' })
+  noteSaved()
+  setState({ data, error: '', place: 'open', space })
   return true
+}
+
+// ---------- Records that could not be read ----------
+
+/** The saved text as it is: the records that cannot be read now, or the ones kept aside the last time that happened. */
+export function unreadRecords(): string | null {
+  try {
+    return localStorage.getItem(state.place === 'unread' ? KEY : UNREAD_KEY)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Begins with the starting data. The unread records move aside in this browser, where Settings can still download them.
+ * With `keepAside` false they are let go, for when they are too big to keep and have been downloaded.
+ */
+export function startAgain(keepAside = true): boolean {
+  if (state.place !== 'unread') return false
+  const fresh = sampleData(deviceToday())
+  const text = JSON.stringify(fresh)
+  let unread: string | null = null
+  try {
+    unread = localStorage.getItem(KEY)
+    if (keepAside && unread !== null) {
+      try {
+        // A copy first, while the records themselves are untouched
+        localStorage.setItem(UNREAD_KEY, unread)
+      } catch {
+        // No room for both: move them instead, which needs no more room than they have now
+        localStorage.removeItem(KEY)
+        localStorage.setItem(UNREAD_KEY, unread)
+      }
+    }
+    localStorage.setItem(KEY, text)
+  } catch {
+    // Back to how it was, so the unread records are still what is saved. They fit, because they were there before
+    try {
+      if (keepAside) localStorage.removeItem(UNREAD_KEY)
+      if (unread !== null) localStorage.setItem(KEY, unread)
+    } catch {
+      // Nothing more can be done here; the page still offers the download
+    }
+    setState({ ...state, error: 'This browser has no room to keep the unread records aside. Download them first, then start again.' })
+    return false
+  }
+  setState({ data: fresh, error: '', place: 'open', space: spaceTaken(text.length) })
+  return true
+}
+
+/** Lets go of the records kept aside, to make room. */
+export function forgetUnread() {
+  try {
+    localStorage.removeItem(UNREAD_KEY)
+  } catch {
+    // They only stay a little longer
+  }
+  if (state.place === 'open' && !isShared) setState({ ...state, space: spaceTaken(JSON.stringify({ ...state.data, revision: undefined }).length) })
 }
 
 // ---------- The shared database ----------
@@ -205,6 +297,7 @@ const saveShared = (next: Data, replaceNote?: string): Promise<boolean> =>
     setState({ ...state, error: '', saving: true })
     try {
       take(await sendChanges(replace ? 0 : before!.revision!, sending, replaceNote))
+      noteSaved()
       setState({ ...state, saving: false })
       return true
     } catch (e) {
@@ -334,6 +427,19 @@ export function saveDraft(draft: unknown) {
 globalThis.addEventListener?.('storage', (e) => {
   if (!isShared && (e.key === KEY || e.key === null)) setState(load())
 })
+
+/** A page left open past midnight moves on to the new day by itself. With a shared database, loading does it. */
+function newDay() {
+  const today = deviceToday()
+  if (state.place !== 'open' || state.data.settings.demoDate >= today) return
+  setState({ ...state, data: { ...state.data, settings: { ...state.data.settings, demoDate: today } } })
+}
+if (!isShared && typeof document !== 'undefined') {
+  // It only compares two dates, so it can look often: by the clock, and before anything staff do
+  setInterval(newDay, 5000)
+  for (const sign of ['visibilitychange', 'pointerdown', 'keydown'] as const) document.addEventListener(sign, newDay, true)
+  for (const sign of ['focus', 'hashchange'] as const) addEventListener(sign, newDay)
+}
 
 /** Guests by name or mobile, bookings by number. Needs at least two characters. */
 export function search(data: Data, text: string) {

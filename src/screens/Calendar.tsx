@@ -80,11 +80,6 @@ export default function Calendar({ data, role, params, go, save }: ScreenProps) 
   const unitIds = new Set(units.map((u) => u.id))
   // The counts follow the room types ticked, but not the statuses, so hiding a status never looks like an empty resort.
   const bookings = data.bookings.filter((b) => b.status in look && unitIds.has(b.unitId))
-  const entries = [
-    ...bookings.map((b) => bookingEntry(data, b)),
-    ...data.repairBlocks.filter((r) => unitIds.has(r.unitId)).map(repairEntry),
-  ].filter((e) => !hidden.includes(e.kind))
-
   const month = date.slice(0, 7)
   const days = {
     Day: [date],
@@ -93,6 +88,14 @@ export default function Calendar({ data, role, params, go, save }: ScreenProps) 
     Rooms: daysFrom(date, ROOM_DAYS),
   }[view]
   const last = days.at(-1)!
+  // Only what touches the days on the screen is made ready to draw: with years of bookings, the rest is most of them.
+  // A month also shows the last days of the month before and the first of the next, so a week either side is kept.
+  const [early, late] = [addDays(days[0], -7), addDays(last, 8)]
+  const near = (from: ISODate, to: ISODate) => from <= late && to >= early
+  const entries = [
+    ...bookings.filter((b) => near(b.checkIn, heldUntil(data, b))).map((b) => bookingEntry(data, b)),
+    ...data.repairBlocks.filter((r) => unitIds.has(r.unitId) && near(r.from, r.to)).map(repairEntry),
+  ].filter((e) => !hidden.includes(e.kind))
   const heading =
     view === 'Month' ? monthName(month) : view === 'Day' ? formatDate(date) : `${shortDate(days[0])} – ${shortDate(last)} ${last.slice(0, 4)}`
 

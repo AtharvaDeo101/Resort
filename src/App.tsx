@@ -26,6 +26,7 @@ import { BesideTitle } from './besideTitle.ts'
 import { getState, hasOwnerPassword, isOwnerPassword, loadRole, save, saveRole, search, subscribe } from './data.ts'
 import { isShared } from './cloud.ts'
 import { formatDate } from './dates.ts'
+import ErrorBoundary from './ErrorBoundary.tsx'
 import Gate, { AccountPopup } from './Login.tsx'
 import { screenLogo } from './logos.ts'
 import NotificationBell from './NotificationBell.tsx'
@@ -45,6 +46,7 @@ import Rooms from './screens/Rooms.tsx'
 import Settings from './screens/Settings.tsx'
 import Staff from './screens/Staff.tsx'
 import type { Data, Role, ScreenName, ScreenProps } from './types.ts'
+import Unread from './Unread.tsx'
 import { ErrorNote, Field, Input, Page, Popup, PopupButtons } from './ui.tsx'
 
 const screens: Record<ScreenName, { label: string; Screen: ComponentType<ScreenProps> }> = {
@@ -103,11 +105,12 @@ const firstScreen: ScreenName = matchMedia('(min-width: 64rem)').matches && draw
 export default function App() {
   const { data, error, place, user, offline, saving } = useSyncExternalStore(subscribe, getState)
   if (place === 'open') return <Resort />
+  if (place === 'unread') return <Unread note={error} />
   return <Gate place={place} settings={data.settings} role={user?.role} error={error} offline={offline} saving={saving} />
 }
 
 function Resort() {
-  const { data, error, user, offline, saving } = useSyncExternalStore(subscribe, getState)
+  const { data, error, user, offline, saving, space = 0 } = useSyncExternalStore(subscribe, getState)
   const hash = useSyncExternalStore(onHashChange, () => location.hash)
   const [viewAs, setRole] = useState(loadRole)
   const role = user?.role ?? viewAs
@@ -142,7 +145,9 @@ function Resort() {
   if (current === 'resort' && !isMore)
     return (
       <>
-        <Screen data={data} role={role} params={params} go={go} save={save} />
+        <ErrorBoundary key={hash} whole>
+          <Screen data={data} role={role} params={params} go={go} save={save} />
+        </ErrorBoundary>
         {(offline || error) && (
           <p role="alert" className="fixed top-20 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-red-700 px-4 py-3 text-white shadow-lg">
             {error || 'No internet. Nothing can be saved until it is back.'}
@@ -153,6 +158,14 @@ function Resort() {
 
   return (
     <div className="relative flex min-h-dvh flex-col bg-stone-50 text-stone-900">
+      {/* The first stop of the Tab key, so the keyboard need not go through the whole menu on every page */}
+      <button
+        type="button"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-white focus:px-4 focus:py-3 focus:font-semibold focus:text-primary-dark focus:shadow-lg print:hidden"
+        onClick={() => document.querySelector('main')?.focus()}
+      >
+        Skip to the page
+      </button>
       {/* A floating card that stays put while scrolling, except on very short screens, where it would hide too much.
           New booking's photo runs underneath it, so there it takes no space of its own */}
       <header className={`pointer-events-none top-0 z-30 p-2 *:pointer-events-auto md:p-3 print:hidden ${overPhoto ? 'fixed inset-x-0 [@media(height<30rem)]:absolute' : 'sticky [@media(height<30rem)]:relative'}`}>
@@ -212,10 +225,16 @@ function Resort() {
             {error}
           </p>
         )}
+        {space >= 0.8 && (
+          <p role="status" className="mx-auto mt-2 max-w-7xl rounded-xl bg-amber-200 px-4 py-3 text-amber-950 shadow-lg">
+            This browser’s space for records is {Math.min(99, Math.floor(space * 100))}% full. When it is full, nothing more can be saved.{' '}
+            {can(role, 'settings') ? 'Make a backup in Settings now, and move to the shared database, which has no such limit.' : 'Tell the owner today.'}
+          </p>
+        )}
       </header>
 
       <div className="flex-1">
-        <main className="min-w-0 flex-1">
+        <main tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
           <BesideTitle value={<RoomRings data={data} byTitle />}>
             {isMore ? (
               <Page title="More">
@@ -233,15 +252,9 @@ function Resort() {
               </Page>
             ) : (
               // The key gives each address a fresh screen, so an old form never shows for a new link.
-              <Screen
-                key={hash}
-                data={data}
-                role={role}
-                params={params}
-                bookingId={params.booking}
-                go={go}
-                save={save}
-              />
+              <ErrorBoundary key={hash}>
+                <Screen data={data} role={role} params={params} bookingId={params.booking} go={go} save={save} />
+              </ErrorBoundary>
             )}
           </BesideTitle>
         </main>
@@ -373,13 +386,18 @@ function OwnerPassword({ onOpen, onClose }: { onOpen: () => void; onClose: () =>
   )
 }
 
+/** How many search results are drawn at once. */
+const most = 30
+
 function Search({ data }: { data: Data }) {
   const [text, setText] = useState('')
   const { guests, bookings } = search(data, text)
   const nameOf = (guestId: string) => data.guests.find((g) => g.id === guestId)?.name
+  const found = guests.length + bookings.length
+  // A short word can match thousands. Only the first few are drawn: typing more narrows them down
   const results = [
-    ...guests.map((g) => ({ href: link('guests', { guest: g.id }), title: g.name, detail: g.mobile })),
-    ...bookings.map((b) => ({
+    ...guests.slice(0, most).map((g) => ({ href: link('guests', { guest: g.id }), title: g.name, detail: g.mobile })),
+    ...bookings.slice(0, Math.max(0, most - guests.length)).map((b) => ({
       href: link('calendar', { booking: b.id }),
       title: `${b.id} · ${nameOf(b.guestId)}`,
       detail: `${b.unitId} · ${formatDate(b.checkIn)} · ${b.status}`,
@@ -409,12 +427,12 @@ function Search({ data }: { data: Data }) {
         {text.trim().length > 1 && (
           <div className="absolute inset-x-0 top-full z-10 mt-1 max-h-80 overflow-y-auto rounded-md border border-stone-300 bg-white text-stone-900 shadow-lg">
             <p role="status" className="px-3 py-2 text-sm text-stone-600">
-              {results.length === 0 ? 'No guest or booking found' : `${results.length} found`}
+              {found === 0 ? 'No guest or booking found' : found > most ? `${found} found. Showing the first ${most}: type more to narrow it down` : `${found} found`}
             </p>
             {results.map((r) => (
               <a key={r.href} href={r.href} onClick={() => setText('')} className="block border-t border-stone-200 px-3 py-2 hover:bg-stone-100">
-                <span className="block font-medium">{r.title}</span>
-                <span className="block text-sm text-stone-600">{r.detail}</span>
+                <span className="block font-medium break-words">{r.title}</span>
+                <span className="block text-sm break-words text-stone-600">{r.detail}</span>
               </a>
             ))}
           </div>

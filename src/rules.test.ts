@@ -512,7 +512,7 @@ test('settings refuse bad values; a price change leaves saved bookings alone', (
   const d = fresh()
   refused(saveSettings(d, { ...d.settings, roomGstLow: 101 }, d.roomTypes, 'Owner'), /0 to 100/)
   refused(saveSettings(d, { ...d.settings, resortName: '' }, d.roomTypes, 'Owner'), /resort name/)
-  const dearer = d.roomTypes.map((t) => ({ ...t, roomOnlyPrice: rs(9999) }))
+  const dearer = d.roomTypes.map((t) => ({ ...t, roomOnlyPrice: rs(9999), withBreakfastPrice: rs(10999) }))
   const saved = ok(saveSettings(d, d.settings, dearer, 'Owner'))
   assert.equal(billFor(saved, unpaidDeparture(saved)).total, rs(20768))
   refused(addUnit(d, 'e1', 'executive', 'Owner'), /already exists/)
@@ -869,19 +869,35 @@ test('a guest who stays longer than booked is charged, or let off with a reason,
   assert.equal(overstay(late, byId(late, id)), 3)
   refused(checkOut(settled, id), /stayed 3 nights past 23 Dec/)
 
-  // The next guest of that room is still booked in it
+  // The next guest of that room is still booked in it, on nights this guest was really there
   refused(chargeOverstay(settled, [id]), /is taken by/)
+  refused(waiveOverstay(settled, id, 'Road closed'), /is taken by/)
+  refused(changeStay(settled, id, { checkOut: day(4) }), /is taken by/)
   const moved = d.bookings.filter((b) => b.unitId === 'E5' && b.status === 'Confirmed').reduce((x, b) => ok(changeStay(x, b.id, { unitId: 'E9' })), settled)
   const charged = ok(chargeOverstay(moved, [id]))
   assert.equal(byId(charged, id).checkOut, day(3))
   assert.equal(billFor(charged, byId(charged, id)).nights, billFor(d, byId(d, id)).nights + 3)
   refused(checkOut(charged, id), /still to be paid/)
 
-  refused(waiveOverstay(settled, id, ' '), /why/)
-  const waived = ok(waiveOverstay(settled, id, 'Road closed'))
+  refused(waiveOverstay(moved, id, ' '), /why/)
+  const waived = ok(waiveOverstay(moved, id, 'Road closed'))
+  // The stay runs to today, as it really did, and the nights let off are not on the bill
+  assert.deepEqual(byId(waived, id).waived, { until: day(3), reason: 'Road closed', nights: 3 })
+  assert.equal(byId(waived, id).checkOut, day(3))
+  const bill = billFor(waived, byId(waived, id))
+  assert.deepEqual([bill.nights, bill.freeNights, bill.balance], [2, 3, 0])
   assert.equal(byId(ok(checkOut(waived, id)), id).status, 'Checked-out')
-  // Another night later it is asked again
-  refused(checkOut({ ...waived, settings: { ...waived.settings, demoDate: day(4) } }, id), /4 nights/)
+  // Another night later it is asked again, for that night only
+  const nextDay = { ...waived, settings: { ...waived.settings, demoDate: day(4) } }
+  refused(checkOut(nextDay, id), /stayed 1 night past 26 Dec/)
+  const oneMore = billFor(ok(chargeOverstay(nextDay, [id])), byId(ok(chargeOverstay(nextDay, [id])), id))
+  assert.deepEqual([oneMore.nights, oneMore.freeNights], [3, 3])
+  // Let off again: the nights add up and both reasons are kept
+  assert.deepEqual(byId(ok(waiveOverstay(nextDay, id, 'Still closed')), id).waived, { until: day(4), reason: 'Road closed; Still closed', nights: 4 })
+  // Staying on after being let off charges only the new nights
+  const longer = ok(changeStay(waived, id, { checkOut: day(5) }))
+  assert.deepEqual([billFor(longer, byId(longer, id)).nights, billFor(longer, byId(longer, id)).total], [4, rs(40592)])
+  refused(changeStay(nextDay, id, { checkOut: day(2) }), /in the past/)
   assert.equal(overstay(d, byId(d, id)), 0)
 })
 
