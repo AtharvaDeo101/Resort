@@ -23,7 +23,7 @@ import { type FormEvent, useEffect, useState, useSyncExternalStore, type Compone
 import SmoothTab from '@/components/kokonutui/smooth-tab.tsx'
 import magnumOpus from './assets/magnum-opus-logo.png'
 import { BesideTitle } from './besideTitle.ts'
-import { getState, hasOwnerPassword, isOwnerPassword, loadRole, save, saveRole, search, subscribe } from './data.ts'
+import { clearError, getState, hasOwnerPassword, isOwnerPassword, loadRole, save, saveRole, search, subscribe } from './data.ts'
 import { isShared } from './cloud.ts'
 import { formatDate } from './dates.ts'
 import ErrorBoundary from './ErrorBoundary.tsx'
@@ -148,6 +148,10 @@ function Resort() {
   useEffect(() => {
     scrollTo(0, 0)
   }, [hash])
+
+  // Only when the page itself changes. Closing a booking's window changes the address too, and the reason may be behind that window.
+  const page = isMore ? path : current
+  useEffect(() => clearError, [page])
 
   const title = `${isMore ? 'More' : screens[current].label} · ${data.settings.resortName}`
   useEffect(() => {

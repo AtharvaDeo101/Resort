@@ -160,7 +160,7 @@ export default function Calendar({ data, role, params, go, save }: ScreenProps) 
                 <button
                   key={v}
                   aria-pressed={v === view}
-                  className="min-h-11 flex-1 rounded-md px-3 font-medium hover:bg-stone-100 aria-pressed:bg-primary aria-pressed:text-white sm:px-4"
+                  className="min-h-11 flex-auto whitespace-nowrap rounded-md px-3 font-medium hover:bg-stone-100 aria-pressed:bg-primary aria-pressed:text-white sm:px-4"
                   onClick={() => setView(v)}
                 >
                   {v}

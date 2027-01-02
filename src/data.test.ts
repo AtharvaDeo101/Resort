@@ -62,6 +62,17 @@ test('a failed save changes nothing and says so', async () => {
   assert.equal(app.getState().error, '')
 })
 
+test('the reason of a failed save goes when another page opens, and the records stay as they are', async () => {
+  const app = await open()
+  const before = app.getState().data
+  full = true
+  await app.save({ ...before, guests: [] })
+  full = false
+  app.clearError()
+  assert.equal(app.getState().error, '')
+  assert.equal(app.getState().data, before)
+})
+
 test('saved data that cannot be read is never saved over, and is kept aside when the owner starts again', async () => {
   const good = (await open()).getState().data
   // Cut off, complete but without its settings, and with a booking in a room that is gone
@@ -75,6 +86,8 @@ test('saved data that cannot be read is never saved over, and is kept aside when
     store.set('sagar-demo-v2', text)
     const app = await open()
     assert.equal(app.getState().place, 'unread')
+    // Opening a page never takes the reason off this screen
+    app.clearError()
     assert.match(app.getState().error, /could not be read/)
     assert.equal(app.unreadRecords(), text)
     // Nothing a screen does can save over them

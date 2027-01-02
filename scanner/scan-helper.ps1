@@ -3,8 +3,8 @@
 # It answers only this computer, and only the app addresses listed below. Nothing is saved here: a scan goes
 # straight to the app and the temporary file is deleted.
 param(
-  # Where the app is opened from. Add the real address here when the app is put online.
-  [string[]]$AppAddress = @('http://localhost:5173', 'http://localhost:4173'),
+  # Where the app is opened from: the online address, and this computer's own copies
+  [string[]]$AppAddress = @('https://sagar-resort.pages.dev', 'http://localhost:5173', 'http://localhost:4173'),
   [int]$Port = 47815
 )
 $ErrorActionPreference = 'Stop'

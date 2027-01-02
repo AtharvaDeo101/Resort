@@ -64,29 +64,25 @@ export function MoneyInput({ value, onChange, ...rest }: MoneyInputProps) {
   const type = (e: ChangeEvent<HTMLInputElement>) => {
     const plain = (text: string) => text.replace(/[^\d.]/g, '')
     const { value: text, selectionStart } = e.target
-    // What was put in, between the parts of the box that stayed as they were
-    let head = 0
-    while (head < shown.length && head < text.length && shown[head] === text[head]) head++
-    let tail = 0
-    while (tail < shown.length - head && tail < text.length - head && shown[shown.length - 1 - tail] === text[text.length - 1 - tail]) tail++
-    const put = text.slice(head, text.length - tail)
-    // More than one letter at once is a paste, a drop or a suggestion filled in, and could hold anything. Dropping what
-    // is not a digit would turn '-500' into 500 and '1e5' into 15, so it goes in only when all of it is a plain amount.
-    if (put.length > 1) {
-      const amount = put.trim().replace(/^(₹|rs\.?|inr)\s*/i, '').replace(/\s*\/-$/, '').replace(/[,\s]/g, '')
-      const whole = (shown.slice(0, head) + amount + shown.slice(shown.length - tail)).replaceAll(',', '')
-      const fits = /^\d{1,9}(\.\d{1,2})?$/.test(amount) && /^\d{1,9}(\.\d{0,2})?$/.test(whole)
+    const { inputType = '', data } = e.nativeEvent as InputEvent
+    const deleted = inputType.startsWith('delete')
+    const at = selectionStart ?? text.length
+    let [before, after] = [plain(text.slice(0, at)), plain(text.slice(at))]
+    // Anything but a typed letter or a deletion is a paste, a drop or a suggestion filled in, and could hold anything.
+    // Dropping what is not a digit would turn '-500' into 500 and '1e5' into 15, so it goes in only when the box then holds
+    // a plain amount. The whole box is looked at: what was put in cannot be told from what was there, as with 9912 over 9,912.
+    if (!deleted && data?.length !== 1) {
+      const whole = text.trim().replace(/^(₹|rs\.?|inr)\s*/i, '').replace(/\s*\/-$/, '').replace(/[,\s]/g, '')
+      const fits = /^(\d{1,9}(\.\d{0,2})?)?$/.test(whole)
       setLeftOut(!fits)
       // Put back by hand: nothing changed for React to draw again
       if (!fits) return void (e.target.value = shown)
       onChange(withCommas(whole).replaceAll(',', ''))
-      return setCursor({ after: plain(shown.slice(0, head) + amount).length })
+      return setCursor({ after: Math.max(0, whole.length - after.length) })
     }
-    const at = selectionStart ?? text.length
-    let [before, after] = [plain(text.slice(0, at)), plain(text.slice(at))]
     // Only a comma was deleted, so the digit beside it goes instead
-    if (before + after === plain(shown) && text.length < shown.length) {
-      if ((e.nativeEvent as InputEvent).inputType === 'deleteContentForward') after = after.slice(1)
+    if (deleted && before + after === plain(shown)) {
+      if (inputType === 'deleteContentForward') after = after.slice(1)
       else before = before.slice(0, -1)
     }
     const next = withCommas(before + after).replaceAll(',', '')

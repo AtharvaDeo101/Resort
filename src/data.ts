@@ -126,6 +126,12 @@ function setState(next: State) {
   listeners.forEach((notify) => notify())
 }
 
+/** For when another page opens: why something was not saved on the last one is old news there. */
+export function clearError() {
+  // The page for records that could not be read needs its reason
+  if (state.place === 'open' && state.error) setState({ ...state, error: '' })
+}
+
 /** Gives false, with nothing changed and the reason in `error`, if it could not save. What changed goes in the activity log. */
 export async function save(next: Data): Promise<boolean> {
   if (isShared) return saveShared(next)
